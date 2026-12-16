@@ -31,7 +31,7 @@ serde_json = "1.0.150"
 toml_edit = "0.25.12"
 # trmx-206: embed the vendored zsh plugin trees (resources/shell-enhancements) in the binary.
 include_dir = "0.7"
-notify = "8.2.0"
+notify = "9.0.0"
 
 [dev-dependencies]
 # trmx-239 (M12): TEST-only — logging.rs's probe test skips its assertion when running as root.
