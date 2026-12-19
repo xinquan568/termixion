@@ -70,6 +70,8 @@ export interface MountDeps {
   createWebglAddon(): AddonLike;
   createFitAddon(): FitLike;
   createSearchAddon(): SearchAddonLike;
+  /** trmx-342: initial renderer preference ("webgl" default; "dom" skips WebGL entirely). */
+  preferredRenderer?: RendererKind;
 }
 
 /** Which renderer is currently active. */
@@ -84,6 +86,10 @@ export interface TerminalHandle {
   search: SearchLike;
   /** Re-fit the cell grid to the host element's current size — called on container/window resize. */
   fit(): void;
+  /** trmx-342: live-switch the preferred renderer ("webgl" | "dom") without restarting the PTY. */
+  setRenderer?: (kind: RendererKind) => void;
+  /** trmx-342: tear down and recreate the WebGL addon (fresh TextureAtlas) when WebGL is preferred. */
+  resetRenderer?: () => void;
   dispose(): void;
 }
 
@@ -109,39 +115,79 @@ export function mountTerminal(
   const search = deps.createSearchAddon();
   terminal.loadAddon(search);
 
-  // Declared outside the try so dispose/catch can tear down a WebGL addon that was created (and
-  // possibly already registered with the terminal by loadAddon) before activation threw.
+  // Declared outside the try so dispose/catch/setRenderer/resetRenderer can tear down a WebGL addon
+  // that was created (and possibly already registered with the terminal by loadAddon) before
+  // activation threw.
   let webgl: AddonLike | undefined;
+  let preferred: RendererKind = deps.preferredRenderer ?? "webgl";
+  let disposed = false;
 
-  // Default to the DOM renderer; upgrade to WebGL only if the addon actually activates. dispose()
-  // always tears down the fit addon + terminal, plus the WebGL addon if one was created.
+  const deactivateWebgl = () => {
+    const active = webgl;
+    webgl = undefined;
+    active?.dispose();
+    handle.renderer = "dom";
+  };
+
+  const activateWebgl = () => {
+    if (disposed || webgl) return;
+    let candidate: AddonLike | undefined;
+    try {
+      candidate = deps.createWebglAddon();
+      webgl = candidate;
+      terminal.loadAddon(candidate); // throws if WebGL2 is unavailable / activation fails
+      candidate.onContextLoss(() => {
+        // Ignore stale callbacks from an already-replaced addon.
+        if (webgl !== candidate) return;
+        // Disposing the addon reverts xterm to its DOM renderer — the terminal keeps rendering.
+        deactivateWebgl();
+      });
+      handle.renderer = "webgl";
+    } catch {
+      // WebGL unavailable / activation failed — dispose the half-registered addon (idempotent) so it
+      // doesn't linger attached, then stay on the DOM renderer (already the default above).
+      if (webgl === candidate) webgl = undefined;
+      candidate?.dispose();
+      handle.renderer = "dom";
+    }
+  };
+
+  // Default to the DOM renderer; upgrade to WebGL only if preferred and the addon actually activates.
+  // dispose() always tears down the fit addon + terminal, plus the WebGL addon if one was created.
   const handle: TerminalHandle = {
     terminal,
     renderer: "dom",
     search,
     fit: () => fit.fit(),
+    setRenderer: (kind) => {
+      if (disposed) return;
+      preferred = kind;
+      if (kind === "dom") {
+        deactivateWebgl();
+      } else {
+        activateWebgl();
+      }
+    },
+    resetRenderer: () => {
+      if (disposed) return;
+      if (preferred === "dom") {
+        deactivateWebgl();
+        return;
+      }
+      deactivateWebgl();
+      activateWebgl();
+    },
     dispose: () => {
-      webgl?.dispose();
+      disposed = true;
+      deactivateWebgl();
       search.dispose();
       fit.dispose();
       terminal.dispose();
     },
   };
 
-  try {
-    webgl = deps.createWebglAddon();
-    terminal.loadAddon(webgl); // throws if WebGL2 is unavailable / activation fails
-    webgl.onContextLoss(() => {
-      // Disposing the addon reverts xterm to its DOM renderer — the terminal keeps rendering.
-      webgl?.dispose();
-      handle.renderer = "dom";
-    });
-    handle.renderer = "webgl";
-  } catch {
-    // WebGL unavailable / activation failed — dispose the half-registered addon (idempotent) so it
-    // doesn't linger attached, then stay on the DOM renderer (already the default above).
-    webgl?.dispose();
-    handle.renderer = "dom";
+  if (preferred === "webgl") {
+    activateWebgl();
   }
 
   // Initial fit: size the grid to the host now that the terminal is open and its addons are loaded,

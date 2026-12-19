@@ -117,6 +117,17 @@
       ]
     },
     {
+      "default": "webgl",
+      "key": "renderer",
+      "kind": "enum",
+      "registryKey": "terminal.renderer",
+      "table": "terminal",
+      "values": [
+        "webgl",
+        "dom"
+      ]
+    },
+    {
       "default": "",
       "key": "shell",
       "kind": "str",

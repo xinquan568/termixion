@@ -182,6 +182,12 @@ export function useCommandContext(deps: CommandContextDeps): CommandContextOut {
       const handle = runtimesRef.current.get(tab.focusedPaneId)?.handle;
       (handle?.terminal as unknown as { clear?: () => void } | undefined)?.clear?.();
     },
+    resetRenderer: () => {
+      const tab = getActiveTab();
+      if (!tab) return;
+      const handle = runtimesRef.current.get(tab.focusedPaneId)?.handle;
+      handle?.resetRenderer?.();
+    },
     // trmx-98 (FR-1.5): open the focused pane's find bar (or focus it if already open). The bar renders
     // as a pane-host child and registers its controller into searchControllersRef on mount.
     openSearch: () => {
