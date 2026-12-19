@@ -266,4 +266,110 @@ describe("mountTerminal", () => {
     expect(webgl.disposed).toBe(true);
     expect(term.disposed).toBe(true);
   });
+
+  // --- trmx-342: renderer preference ("webgl" | "dom") + live switching + resetRenderer ---
+
+  it("respects preferredRenderer: 'dom' without constructing a WebGL addon", () => {
+    const term = fakeTerminal();
+    let webglCreated = 0;
+    const handle = mountTerminal(container, {
+      createTerminal: () => term,
+      createWebglAddon: () => {
+        webglCreated += 1;
+        return fakeWebgl();
+      },
+      createFitAddon: () => fakeFit(),
+      createSearchAddon: () => fakeSearch(),
+      preferredRenderer: "dom",
+    });
+
+    expect(handle.renderer).toBe("dom");
+    expect(webglCreated).toBe(0);
+    handle.dispose();
+  });
+
+  it("live-switches between webgl and dom via setRenderer without disposing the terminal", () => {
+    const term = fakeTerminal();
+    const addons: FakeWebgl[] = [];
+    const handle = mountTerminal(container, {
+      createTerminal: () => term,
+      createWebglAddon: () => {
+        const addon = fakeWebgl();
+        addons.push(addon);
+        return addon;
+      },
+      createFitAddon: () => fakeFit(),
+      createSearchAddon: () => fakeSearch(),
+    });
+
+    expect(handle.renderer).toBe("webgl");
+    expect(addons).toHaveLength(1);
+
+    // Switch to DOM: disposes the active WebGL addon, keeps terminal alive.
+    handle.setRenderer?.("dom");
+    expect(handle.renderer).toBe("dom");
+    expect(addons[0].disposed).toBe(true);
+    expect(term.disposed).toBe(false);
+
+    // Idempotent DOM switch does not touch WebGL.
+    handle.setRenderer?.("dom");
+    expect(addons).toHaveLength(1);
+
+    // Switch back to WebGL: creates and loads a fresh addon.
+    handle.setRenderer?.("webgl");
+    expect(handle.renderer).toBe("webgl");
+    expect(addons).toHaveLength(2);
+    expect(addons[1].disposed).toBe(false);
+
+    handle.dispose();
+    expect(addons[1].disposed).toBe(true);
+  });
+
+  it("resetRenderer disposes and recreates the WebGL addon when WebGL is preferred", () => {
+    const term = fakeTerminal();
+    const addons: FakeWebgl[] = [];
+    const handle = mountTerminal(container, {
+      createTerminal: () => term,
+      createWebglAddon: () => {
+        const addon = fakeWebgl();
+        addons.push(addon);
+        return addon;
+      },
+      createFitAddon: () => fakeFit(),
+      createSearchAddon: () => fakeSearch(),
+    });
+
+    expect(handle.renderer).toBe("webgl");
+    expect(addons).toHaveLength(1);
+
+    handle.resetRenderer?.();
+    expect(addons[0].disposed).toBe(true);
+    expect(addons).toHaveLength(2);
+    expect(addons[1].disposed).toBe(false);
+    expect(handle.renderer).toBe("webgl");
+    expect(term.disposed).toBe(false);
+
+    handle.dispose();
+    expect(addons[1].disposed).toBe(true);
+  });
+
+  it("resetRenderer stays on dom when dom is preferred (never instantiates WebGL)", () => {
+    const term = fakeTerminal();
+    let webglCreated = 0;
+    const handle = mountTerminal(container, {
+      createTerminal: () => term,
+      createWebglAddon: () => {
+        webglCreated += 1;
+        return fakeWebgl();
+      },
+      createFitAddon: () => fakeFit(),
+      createSearchAddon: () => fakeSearch(),
+      preferredRenderer: "dom",
+    });
+
+    handle.resetRenderer?.();
+    expect(handle.renderer).toBe("dom");
+    expect(webglCreated).toBe(0);
+    handle.dispose();
+  });
 });

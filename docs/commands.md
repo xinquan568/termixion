@@ -47,6 +47,7 @@ open a second picker (a theme / a script).
 | `pane.move-up` | Move Pane Up | Panes | `cmd+ctrl+alt+up` |
 | `pane.move-down` | Move Pane Down | Panes | `cmd+ctrl+alt+down` |
 | `terminal.clear-scrollback` | Clear Scrollback | Terminal | — |
+| `terminal.reset-renderer` | Reset Renderer | Terminal | — |
 | `search.open` | Find | Search | `cmd+f` |
 | `search.next` | Find Next | Search | `cmd+g` |
 | `search.prev` | Find Previous | Search | `cmd+shift+g` |

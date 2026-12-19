@@ -143,6 +143,34 @@ impl ClipboardWrite {
     }
 }
 
+/// Which xterm.js renderer backend a terminal pane prefers (registry key `terminal.renderer`) —
+/// trmx-342. `"webgl"` (default) uses `@xterm/addon-webgl` with transparent DOM fallback; `"dom"`
+/// forces the built-in DOM renderer as an escape hatch for WKWebView WebGL2 atlas issues.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TerminalRenderer {
+    Webgl,
+    Dom,
+}
+
+impl TerminalRenderer {
+    /// The TOML/registry spelling of this value (`"webgl"` or `"dom"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Webgl => "webgl",
+            Self::Dom => "dom",
+        }
+    }
+
+    fn from_toml(s: &str) -> Option<Self> {
+        match s {
+            "webgl" => Some(Self::Webgl),
+            "dom" => Some(Self::Dom),
+            _ => None,
+        }
+    }
+}
+
 /// Where the tab bar sits in the window (registry key `tabs.barPosition`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -272,6 +300,8 @@ pub struct TerminalConfig {
     /// trmx-252 (L11): may a program SET the clipboard with OSC 52? Default `allow` (current
     /// behaviour); `deny` makes the webview consume the sequence without writing.
     pub clipboard_write: ClipboardWrite,
+    /// trmx-342: preferred xterm.js renderer backend (`webgl` | `dom`, default `webgl`).
+    pub renderer: TerminalRenderer,
     /// trmx-205: the shell new sessions spawn. `""` = System default (`$SHELL` → `/bin/zsh` →
     /// `/bin/bash`); a non-empty value is an absolute path to an installed shell, validated
     /// impurely at spawn/read time by the tauri layer (the pure parser accepts any string).
@@ -292,6 +322,7 @@ impl Default for TerminalConfig {
             confirm_close: ConfirmClose::WhenBusy,
             // trmx-252: ALLOW = the pre-trmx-252 behaviour, so upgrading changes nothing.
             clipboard_write: ClipboardWrite::Allow,
+            renderer: TerminalRenderer::Webgl,
             shell: String::new(),
         }
     }
@@ -539,6 +570,7 @@ pub const DEFAULT_TEMPLATE: &str = r##"# Termixion configuration (TOML).
 # focus_follows_mouse = false     # focus the pane under the pointer without a click (trmx-225)
 # confirm_close = "when-busy"     # confirm before closing a busy pane/tab or quitting: "never" | "when-busy" | "always"
 # clipboard_write = "allow"       # may a program SET the clipboard with OSC 52? "allow" | "deny" (trmx-252)
+# renderer = "webgl"              # preferred terminal renderer: "webgl" | "dom" (trmx-342)
 
 # [shell]
 # enhancements = true             # master switch for the zsh enhancement layer (trmx-206)
@@ -886,6 +918,15 @@ pub const SCHEMA: &[SettingDef] = &[
         "allow",
         ["allow", "deny"],
         terminal.clipboard_write
+    ),
+    enum_def!(
+        "terminal.renderer",
+        "terminal",
+        "renderer",
+        TerminalRenderer,
+        "webgl",
+        ["webgl", "dom"],
+        terminal.renderer
     ),
     str_def!("terminal.shell", "terminal", "shell", "", terminal.shell),
     // [shell]
@@ -1252,7 +1293,7 @@ mod tests {
     use super::*;
 
     /// All 15 registry keys.
-    const REGISTRY_KEYS: [&str; 22] = [
+    const REGISTRY_KEYS: [&str; 23] = [
         "update.autoCheck",
         "update.checkFrequency",
         "update.autoDownload",
@@ -1266,6 +1307,7 @@ mod tests {
         "terminal.focusFollowsMouse",
         "terminal.confirmClose",
         "terminal.clipboardWrite",
+        "terminal.renderer",
         "terminal.shell",
         "shell.enhancements",
         "shell.autosuggestions",
@@ -1298,6 +1340,7 @@ copy_on_select = false
 focus_follows_mouse = true
 confirm_close = "always"
 clipboard_write = "deny"
+renderer = "dom"
 shell = "/opt/homebrew/bin/fish"
 
 [shell]
@@ -1339,6 +1382,7 @@ show_shortcut_hints = false
                     focus_follows_mouse: true,
                     confirm_close: ConfirmClose::Always,
                     clipboard_write: ClipboardWrite::Deny,
+                    renderer: TerminalRenderer::Dom,
                     shell: "/opt/homebrew/bin/fish".to_string(),
                 },
                 shell: ShellConfig {
@@ -1476,7 +1520,7 @@ show_shortcut_hints = false
     fn full_file_yields_all_twelve_registry_pairs() {
         let (pairs, warnings) = parse_registry_pairs(FULL_NON_DEFAULT);
         assert_eq!(warnings, Vec::new());
-        assert_eq!(pairs.len(), 22);
+        assert_eq!(pairs.len(), 23);
         for key in REGISTRY_KEYS {
             assert!(value_for(&pairs, key).is_some(), "missing pair for {key}");
         }
@@ -1910,6 +1954,47 @@ show_shortcut_hints = false
             DEFAULT_TEMPLATE.contains("# clipboard_write = \"allow\""),
             "the template must document terminal.clipboard_write (commented out)"
         );
+    }
+
+    // trmx-342 — terminal.renderer: preferred xterm.js renderer ("webgl" | "dom", default "webgl").
+    #[test]
+    fn renderer_parses_both_values_defaults_to_webgl_warns_on_unknown_and_diffs() {
+        assert_eq!(Config::default().terminal.renderer, TerminalRenderer::Webgl);
+        for (spelling, expected) in [
+            ("webgl", TerminalRenderer::Webgl),
+            ("dom", TerminalRenderer::Dom),
+        ] {
+            let text = format!("[terminal]\nrenderer = \"{spelling}\"\n");
+            let (config, warnings) = parse_config(&text);
+            assert_eq!(warnings, Vec::new(), "for {spelling}");
+            assert_eq!(config.terminal.renderer, expected, "for {spelling}");
+            let (pairs, _) = parse_registry_pairs(&text);
+            assert_eq!(
+                value_for(&pairs, "terminal.renderer"),
+                Some(&RegistryValue::Str(spelling.to_string()))
+            );
+        }
+        let (bad, warnings) = parse_config("[terminal]\nrenderer = \"canvas\"\n");
+        assert_eq!(bad.terminal.renderer, TerminalRenderer::Webgl);
+        assert!(warnings.iter().any(|w| matches!(
+            w,
+            ConfigWarning::InvalidValue { key, .. } if key == "terminal.renderer"
+        )));
+        let old = Config::default();
+        let mut new = Config::default();
+        new.terminal.renderer = TerminalRenderer::Dom;
+        assert_eq!(
+            diff_configs(&old, &new),
+            vec![(
+                "terminal.renderer".to_string(),
+                RegistryValue::Str("dom".to_string())
+            )]
+        );
+        assert_eq!(
+            toml_path_for("terminal.renderer"),
+            Some(("terminal", "renderer"))
+        );
+        assert!(DEFAULT_TEMPLATE.contains("# renderer = \"webgl\""));
     }
 
     // trmx-93: scripts.startup is a free string (""=unset). Present-only pair; wrong-type keeps the

@@ -47,6 +47,7 @@
     "tab.select-8",
     "tab.select-9",
     "terminal.clear-scrollback",
+    "terminal.reset-renderer",
     "theme.select",
     "window.close"
   ]

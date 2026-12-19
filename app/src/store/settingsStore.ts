@@ -86,6 +86,8 @@ export type ConfirmClose = "never" | "when-busy" | "always";
  * "allow" is the pre-trmx-252 behaviour; "deny" makes the OSC 52 handler consume the sequence
  * without writing (osc52.ts — enforcement lives where the write happens, never in core). */
 export type ClipboardWrite = "allow" | "deny";
+/** trmx-342: preferred xterm.js renderer backend ("webgl" default, "dom" escape hatch). */
+export type TerminalRenderer = "webgl" | "dom";
 /** trmx-81 (FR-2.2): the window edge the tab bar sits on. */
 export type TabBarPosition = "top" | "bottom" | "left" | "right";
 /** trmx-82 (FR-2.3): how the side-rail tab labels run (only meaningful on left/right bars). */
@@ -103,6 +105,8 @@ export interface SettingsValues {
   /** trmx-252: the OSC 52 clipboard-write policy — "allow" (default, current behaviour) lets a
    * program set the clipboard; "deny" consumes the sequence without writing. */
   "terminal.clipboardWrite": ClipboardWrite;
+  /** trmx-342: preferred xterm.js renderer backend ("webgl" default; "dom" forces built-in DOM). */
+  "terminal.renderer": TerminalRenderer;
   /** trmx-91: show the per-pane activity line while a session runs a foreground job. */
   "terminal.activityIndicator": boolean;
   /** trmx-95: auto-copy the mouse selection to the clipboard, iTerm2-style (default on). */
@@ -189,6 +193,8 @@ export const SETTING_DEFAULTS: SettingsValues = {
   "terminal.confirmClose": "when-busy",
   // trmx-252: ALLOW preserves the pre-trmx-252 behaviour — opt-in hardening, not a breaking change.
   "terminal.clipboardWrite": "allow",
+  // trmx-342: WebGL default with transparent DOM fallback; "dom" is the WKWebView escape hatch.
+  "terminal.renderer": "webgl",
   // trmx-91: the activity line is ON by default (off keeps the poller running for titles).
   "terminal.activityIndicator": true,
   // trmx-95: auto-copy selection ON by default (iTerm2 parity).
@@ -242,6 +248,8 @@ const STORAGE_KEYS: Record<SettingKey, string> = {
   "terminal.confirmClose": "termixion.terminal.confirmClose",
   // trmx-252: never existed pre-config-file, so the T3b migration finds nothing — harmless.
   "terminal.clipboardWrite": "termixion.terminal.clipboardWrite",
+  // trmx-342: never existed pre-config-file, so the T3b migration finds nothing — harmless.
+  "terminal.renderer": "termixion.terminal.renderer",
   "terminal.activityIndicator": "termixion.terminal.activityIndicator",
   "terminal.copyOnSelect": "termixion.terminal.copyOnSelect",
   // trmx-225: never existed pre-config-file, so the T3b migration finds nothing — harmless.
@@ -278,6 +286,8 @@ const CURSOR_STYLES: readonly CursorStyle[] = ["bar", "block", "underline"];
 const CONFIRM_CLOSE_VALUES: readonly ConfirmClose[] = ["never", "when-busy", "always"];
 /** trmx-252: the closed terminal.clipboardWrite value set (matching core's ClipboardWrite). */
 export const CLIPBOARD_WRITE_VALUES: readonly ClipboardWrite[] = ["allow", "deny"];
+/** trmx-342: the closed terminal.renderer value set (matching core's TerminalRenderer). */
+export const TERMINAL_RENDERER_VALUES: readonly TerminalRenderer[] = ["webgl", "dom"];
 const TAB_BAR_POSITIONS: readonly TabBarPosition[] = ["top", "bottom", "left", "right"];
 const LABEL_ORIENTATIONS: readonly LabelOrientation[] = ["horizontal", "vertical"];
 
@@ -291,6 +301,7 @@ export const SETTING_ENUM_VALUES: Partial<Record<SettingKey, readonly string[]>>
   "terminal.cursorStyle": CURSOR_STYLES,
   "terminal.confirmClose": CONFIRM_CLOSE_VALUES,
   "terminal.clipboardWrite": CLIPBOARD_WRITE_VALUES,
+  "terminal.renderer": TERMINAL_RENDERER_VALUES,
   "tabs.barPosition": TAB_BAR_POSITIONS,
   "tabs.sideLabelOrientation": LABEL_ORIENTATIONS,
   "shell.prompt": PROMPT_CHOICES,
