@@ -208,6 +208,21 @@ mod tests {
     // trmx-238 (L7): pin this watcher's parameters + wake action across the dedupe. The Recursive
     // mode is the one that differs from config/themes — nested folders group scripts.
     #[test]
+    fn atomic_replace_wakes_scripts_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("group/start.sh");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "before").unwrap();
+        let mut spec = scripts_watch_spec();
+        spec.dir = dir.path().to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::fs_watch::assert_atomic_replace(spec, &path, "after", || {
+            on_scripts_wake(&|event| tx.send(event.to_owned()).unwrap());
+        });
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["scripts:changed"]);
+    }
+
+    #[test]
     fn scripts_watch_spec_is_recursive_and_debounced() {
         let spec = scripts_watch_spec();
         assert_eq!(spec.dir, scripts_dir());
