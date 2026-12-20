@@ -41,9 +41,10 @@ test("?window=settings renders the settings surface with the vmark chrome", asyn
   await expect(page.getByText("Scrollback", { exact: true })).toBeVisible();
   await expect(page.getByText("Font Family", { exact: true })).toBeVisible();
   await expect(page.getByText("Font Size", { exact: true })).toBeVisible();
-  // trmx-252 adds the OSC 52 clipboard-write policy row.
+  // trmx-252 adds the OSC 52 clipboard-write policy row; trmx-342 adds the Renderer row.
   await expect(page.getByText("Program clipboard writes", { exact: true })).toBeVisible();
-  await expect(page.locator(".tx-setting-row")).toHaveCount(16); // trmx-225 FFM + trmx-252 clipboard
+  await expect(page.getByText("Renderer", { exact: true })).toBeVisible();
+  await expect(page.locator(".tx-setting-row")).toHaveCount(17); // trmx-225 FFM + trmx-252 clipboard + trmx-342 renderer
 });
 
 test("?window=settings&section=about lands on the vmark-parity About page", async ({ page }) => {
