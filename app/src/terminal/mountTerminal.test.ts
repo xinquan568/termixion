@@ -372,4 +372,33 @@ describe("mountTerminal", () => {
     expect(webglCreated).toBe(0);
     handle.dispose();
   });
+
+  it("ignores stale onContextLoss after resetRenderer and ignores calls after dispose (trmx-342)", () => {
+    const term = fakeTerminal();
+    const addons: FakeWebgl[] = [];
+    const handle = mountTerminal(container, {
+      createTerminal: () => term,
+      createWebglAddon: () => {
+        const addon = fakeWebgl();
+        addons.push(addon);
+        return addon;
+      },
+      createFitAddon: () => fakeFit(),
+      createSearchAddon: () => fakeSearch(),
+    });
+
+    handle.resetRenderer?.();
+    expect(addons).toHaveLength(2);
+    // Stale context-loss callback from the replaced addon must not knock out the new addon.
+    addons[0].lossHandlers[0]?.();
+    expect(handle.renderer).toBe("webgl");
+    expect(addons[1].disposed).toBe(false);
+
+    handle.dispose();
+    // Post-dispose setRenderer / resetRenderer are no-ops.
+    handle.setRenderer?.("webgl");
+    handle.resetRenderer?.();
+    expect(addons).toHaveLength(2);
+    expect(handle.renderer).toBe("dom");
+  });
 });

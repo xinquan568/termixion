@@ -669,6 +669,15 @@ describe("TerminalSettings scrollback + font rows (trmx-80)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reveal snippets" }));
     expect(invoke).toHaveBeenCalledWith("shell_integration_reveal");
   });
+
+  it("switches terminal.renderer via the Renderer segmented control (trmx-342)", () => {
+    const store = freshSettingsStore();
+    render(<TerminalSettings settings={store} />);
+    const domOption = screen.getByRole("radio", { name: "DOM" });
+    fireEvent.click(domOption);
+    expect(store.get("terminal.renderer")).toBe("dom");
+    expect(domOption).toHaveAttribute("aria-checked", "true");
+  });
 });
 
 // trmx-225: the toggle reflects EXTERNAL changes live (config watcher / cross-window edits).

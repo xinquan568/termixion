@@ -4,15 +4,23 @@
 // trmx-94 (FR-9, test-first): App's command-platform integration — a webview chord resolves through
 // the keymap → dispatch (⇧⌘P opens the palette keyboard-only; ⌘D splits); the guard rails hold
 // (⌘C/⌘V and native-menu chords are NOT intercepted; a focused non-terminal editable is inert).
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const resetRendererSpy = vi.fn();
 
 vi.mock("./terminal/TerminalView", async () => {
   const { useEffect } = await import("react");
   return {
     TerminalView: ({ onReady }: { onReady?: (h: unknown) => void }) => {
       useEffect(() => {
-        onReady?.({ terminal: { focus: vi.fn() }, renderer: "dom", fit: () => {}, dispose: () => {} });
+        onReady?.({
+          terminal: { focus: vi.fn() },
+          renderer: "dom",
+          fit: () => {},
+          resetRenderer: resetRendererSpy,
+          dispose: () => {},
+        });
       }, [onReady]);
       return <div data-testid="terminal-view-stub" />;
     },
@@ -73,6 +81,7 @@ function key(k: string, mods: Partial<KeyboardEventInit> = {}, target?: Element)
 let runtime: SettingsRuntime;
 beforeEach(() => {
   runtime = freshSettingsRuntime();
+  resetRendererSpy.mockClear();
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -121,5 +130,18 @@ describe("App command platform (trmx-94)", () => {
     expect(ev.defaultPrevented).toBe(false);
     expect(screen.queryByTestId("command-palette")).toBeNull();
     input.remove();
+  });
+
+  it("running Reset Renderer from the command palette invokes handle.resetRenderer (trmx-342)", async () => {
+    renderApp();
+    await waitFor(() => expect(screen.getByTestId("terminal-view-stub")).toBeInTheDocument());
+    act(() => {
+      key("p", { metaKey: true, shiftKey: true });
+    });
+    const palette = await screen.findByTestId("command-palette");
+    const search = palette.querySelector("input")!;
+    fireEvent.change(search, { target: { value: "Reset Renderer" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(resetRendererSpy).toHaveBeenCalledTimes(1);
   });
 });
