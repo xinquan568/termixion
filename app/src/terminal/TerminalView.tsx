@@ -46,6 +46,7 @@ import {
 import { attachCopyOnSelect, type SelectionTerminalLike } from "./copyOnSelect";
 import { activateUnicodeGraphemes } from "./unicodeGraphemes";
 import { copyOnSelectEnabled, copyOnSelectSettingChange } from "./copyOnSelectSettings";
+import { rendererSetting, rendererSettingChange } from "./rendererSettings";
 import { makeLinkHandler, realOpenUrl } from "./linkHandler";
 import {
   attachWindowTitle,
@@ -130,6 +131,8 @@ export function realDepsFor(settings: SettingsStore): MountDeps {
     createFitAddon: () => new FitAddon() as unknown as FitLike,
     // trmx-98: the per-pane search addon (find bar). Renderer-agnostic; loaded unconditionally.
     createSearchAddon: () => new SearchAddon() as unknown as SearchAddonLike,
+    // trmx-342: persisted renderer preference ("webgl" default; "dom" escape hatch).
+    preferredRenderer: rendererSetting(settings),
   };
 }
 
@@ -533,6 +536,9 @@ export function TerminalView({
       // trmx-95: a live copy-on-select toggle attaches/detaches the auto-copy listeners in place.
       const copyOnSelectChange = copyOnSelectSettingChange(payload);
       if (copyOnSelectChange !== null) syncCopyOnSelect(copyOnSelectChange);
+      // trmx-342: live renderer switch ("webgl" | "dom") without restarting the PTY.
+      const rendererChange = rendererSettingChange(payload);
+      if (rendererChange !== null) handle.setRenderer?.(rendererChange);
     });
     return () => {
       stopObserving();

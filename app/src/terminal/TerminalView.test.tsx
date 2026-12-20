@@ -610,6 +610,39 @@ describe("TerminalView", () => {
     expect(terminal.options).toEqual({ cursorStyle: "underline", cursorBlink: false });
   });
 
+  it("live-switches the renderer when settings:changed delivers terminal.renderer (trmx-342)", () => {
+    const setRenderer = vi.fn();
+    const handle: TerminalHandle = {
+      terminal: { options: {} } as never,
+      renderer: "webgl",
+      search: {} as never,
+      fit: vi.fn(),
+      setRenderer,
+      dispose: vi.fn(),
+    };
+    const mount = vi.fn<(el: HTMLElement, deps: MountDeps) => TerminalHandle>(() => handle);
+    let fireSettings: ((payload: unknown) => void) | undefined;
+    const observeSettings = vi.fn((onChange: (payload: unknown) => void) => {
+      fireSettings = onChange;
+      return () => {};
+    });
+    renderWithSettings(
+      <TerminalView
+        mount={mount}
+        observeResize={noopObserve}
+        attachScrollbar={vi.fn<AttachScrollbar>(() => ({ recompute: vi.fn(), dispose: vi.fn() }))}
+        observeSettings={observeSettings}
+        attachOscIntegrations={noopAttachOsc}
+        attachClipboard={noopAttachClipboard}
+        attachCopyOnSelect={noopAttachCopyOnSelect}
+      />,
+    );
+    fireSettings?.({ key: "terminal.renderer", value: "dom", source: "settings" });
+    expect(setRenderer).toHaveBeenCalledWith("dom");
+    fireSettings?.({ key: "terminal.renderer", value: "webgl", source: "settings" });
+    expect(setRenderer).toHaveBeenCalledWith("webgl");
+  });
+
   it("stops observing settings broadcasts on unmount (trmx-51/53: no leaked listener)", () => {
     const handle: TerminalHandle = {
       terminal: { options: {} } as never,

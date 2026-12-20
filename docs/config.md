@@ -39,6 +39,7 @@ tables; internally each maps 1:1 to a camelCase registry key (the mapping is own
 | `terminal.copy_on_select` | `terminal.copyOnSelect` | bool | `true` | — | immediate (attaches/detaches per pane)⁶ |
 | `terminal.confirm_close` | `terminal.confirmClose` | string | `"when-busy"` | `never` · `when-busy` · `always` | immediate (read at the next close)⁸ |
 | `terminal.clipboard_write` | `terminal.clipboardWrite` | string | `"allow"` | `allow` · `deny` | immediate (read at the next OSC 52 write)⁹ |
+| `terminal.renderer` | `terminal.renderer` | string | `"webgl"` | `webgl` · `dom` | immediate (switches active pane renderer without restarting PTY) |
 | `terminal.scrollback_lines` | `terminal.scrollbackLines` | integer | `10000` | `0`–`200000` (clamped) | immediate¹ |
 | `shell.enhancements` | `shell.enhancements` | bool | `true` | master switch for the bundled zsh enhancement layer (trmx-206); `false` = spawns byte-identical to the un-enhanced baseline | new sessions only |
 | `shell.autosuggestions` | `shell.autosuggestions` | bool | `true` | fish-style suggestions (zsh-autosuggestions, bundled); skipped if your setup already loads it | new sessions only |
@@ -123,6 +124,7 @@ an OSC 52 *query* is always consumed unanswered, and that is not configurable.
 ```toml
 [terminal]
 clipboard_write = "allow"     # allow · deny
+renderer = "webgl"            # webgl · dom
 ```
 
 ## `[keys]` — keybindings (trmx-94, FR-9)

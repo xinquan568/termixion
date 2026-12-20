@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{Value as JsonValue, json};
 
 /// The protocol version consumers gate on (`{"cmd":"version"}` returns it). Bump on a breaking change.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// A parsed control request. Read-only queries (`Ls`/`Version`) have no registry side effect; `Command`
 /// dispatches through the trmx-94 registry; `SendText` types into a pane's PTY.

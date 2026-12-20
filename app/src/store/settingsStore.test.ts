@@ -396,6 +396,7 @@ describe("registry shape", () => {
         "terminal.activityIndicator",
         "terminal.confirmClose",
         "terminal.clipboardWrite",
+        "terminal.renderer",
         "terminal.copyOnSelect",
         "terminal.focusFollowsMouse",
         "terminal.scrollbackLines",

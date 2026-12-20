@@ -56,7 +56,7 @@ describe("TerminalSettings", () => {
     // Prompt dropdown — shown by default because the degraded/unknown effective shell renders
     // visible).
     const rows = container.querySelectorAll(".tx-setting-row");
-    expect(rows).toHaveLength(16); // trmx-225 adds Focus Follows Mouse; trmx-252 the clipboard policy
+    expect(rows).toHaveLength(17); // trmx-225 Focus Follows Mouse; trmx-252 clipboard policy; trmx-342 Renderer
     const labels = [...rows].map((r) => r.querySelector(".tx-setting-row__label")?.textContent);
     expect(labels).toEqual([
       "Cursor Style",
@@ -65,6 +65,8 @@ describe("TerminalSettings", () => {
       "Focus Follows Mouse",
       // trmx-252: the OSC 52 policy sits with the other clipboard-adjacent rows.
       "Program clipboard writes",
+      // trmx-342: preferred renderer ("webgl" | "dom").
+      "Renderer",
       "Activity Indicator",
       "AI Session Counter",
       "Confirm before closing",
@@ -666,6 +668,15 @@ describe("TerminalSettings scrollback + font rows (trmx-80)", () => {
     expect(screen.getByText("Shell integration")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Reveal snippets" }));
     expect(invoke).toHaveBeenCalledWith("shell_integration_reveal");
+  });
+
+  it("switches terminal.renderer via the Renderer segmented control (trmx-342)", () => {
+    const store = freshSettingsStore();
+    render(<TerminalSettings settings={store} />);
+    const domOption = screen.getByRole("radio", { name: "DOM" });
+    fireEvent.click(domOption);
+    expect(store.get("terminal.renderer")).toBe("dom");
+    expect(domOption).toHaveAttribute("aria-checked", "true");
   });
 });
 

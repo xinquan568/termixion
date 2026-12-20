@@ -37,6 +37,7 @@ import {
   type ConfirmClose,
   type CursorStyle,
   type SettingsStore,
+  type TerminalRenderer,
 } from "../store/settingsStore";
 import { realInvoke, type InvokeFn } from "../ipc/backend";
 import { realEventBus } from "../ipc/eventBus";
@@ -97,6 +98,12 @@ const CONFIRM_CLOSE_OPTIONS: ReadonlyArray<{ value: ConfirmClose; label: string 
 const CLIPBOARD_WRITE_OPTIONS: ReadonlyArray<{ value: ClipboardWrite; label: string }> = [
   { value: "allow", label: "Allow" },
   { value: "deny", label: "Deny" },
+];
+
+// trmx-342: preferred terminal renderer ("webgl" default; "dom" escape hatch for WKWebView atlas issues).
+const RENDERER_OPTIONS: ReadonlyArray<{ value: TerminalRenderer; label: string }> = [
+  { value: "webgl", label: "WebGL" },
+  { value: "dom", label: "DOM" },
 ];
 
 const SCROLLBACK_RANGE = SETTING_RANGES["terminal.scrollbackLines"];
@@ -212,6 +219,10 @@ export function TerminalSettings({
   // trmx-252: the OSC 52 clipboard-write policy (default "allow" — current behaviour).
   const [clipboardWrite, setClipboardWrite] = useState<ClipboardWrite>(() =>
     settings.get("terminal.clipboardWrite"),
+  );
+  // trmx-342: preferred renderer ("webgl" default; "dom" escape hatch).
+  const [renderer, setRenderer] = useState<TerminalRenderer>(() =>
+    settings.get("terminal.renderer"),
   );
   // trmx-205: the shell selector — installed shells fetched once via the injected invoke seam;
   // a rejected invoke (plain-browser dev server, no backend) degrades the options to
@@ -416,6 +427,21 @@ export function TerminalSettings({
             onChange={(value) => {
               setClipboardWrite(value);
               settings.set("terminal.clipboardWrite", value);
+            }}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Renderer"
+          description="WebGL uses GPU acceleration; switch to DOM if characters appear garbled on macOS"
+          keywords={["webgl", "dom", "gpu", "glyph", "atlas", "garbled"]}
+        >
+          <SegmentedControl
+            value={renderer}
+            options={RENDERER_OPTIONS}
+            label="Renderer"
+            onChange={(value) => {
+              setRenderer(value);
+              settings.set("terminal.renderer", value);
             }}
           />
         </SettingRow>

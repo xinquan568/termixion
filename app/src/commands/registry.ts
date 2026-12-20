@@ -34,8 +34,9 @@ export interface CommandContext {
   toggleActivity(): void;
   growPane(dir: "left" | "right" | "up" | "down"): void; // trmx-94 (FR-3.3)
   movePane(dir: "left" | "right" | "up" | "down"): void; // trmx-100 (FR-3.4) — re-dock the focused pane
-  // terminal (trmx-94)
+  // terminal (trmx-94 / trmx-342)
   clearScrollback(): void;
+  resetRenderer(): void;
   // search (trmx-98, FR-1.5) — open/close the focused pane's find bar; next/prev route to its controller
   openSearch(): void;
   searchNext(): void;
@@ -128,6 +129,8 @@ export function buildCommands(): Command[] {
     })),
     // --- terminal ---
     { id: "terminal.clear-scrollback", title: "Clear Scrollback", category: "Terminal", run: (c) => c.clearScrollback() },
+    // trmx-342: rebuild the focused pane's WebGL addon (fresh TextureAtlas) without restarting the PTY.
+    { id: "terminal.reset-renderer", title: "Reset Renderer", category: "Terminal", run: (c) => c.resetRenderer() },
     // trmx-98 (FR-1.5): in-pane search. open (⌘F) / next (⌘G) / prev (⇧⌘G) / close (Esc via palette/×).
     { id: "search.open", title: "Find", category: "Search", run: (c) => c.openSearch() },
     { id: "search.next", title: "Find Next", category: "Search", run: (c) => c.searchNext() },
