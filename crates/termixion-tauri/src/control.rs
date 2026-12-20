@@ -18,7 +18,7 @@
 //! fatal accept error marks the listener `dead` so the next config apply restarts it, and both thread
 //! spawns go through `std::thread::Builder` (a refused thread is an error line, never an abort). The
 //! socket edge is driven through injectable seams (`accept` / `spawn` / `process`, [`ApplyDeps`]) so all
-//! of that is unit-tested headless — no webview, no `AppHandle`.
+//! of that can run headless. Bridge tests use Tauri’s MockRuntime to deliver real IPC replies.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -323,15 +323,31 @@ pub fn apply_with(
     action
 }
 
+// Observe the exact handoff from a config command without opening a real listener.
+#[cfg(test)]
+pub(crate) type ApplyObserver =
+    Box<dyn Fn(&crate::config_io::ConfigState, &RemoteControlConfig) + Send + Sync>;
+
 /// Apply the desired remote-control state idempotently. Called from initial load, config write/reset, and
 /// the file watcher — enable a not-listening socket, disable a listening one, restart a dead one, no-op
 /// otherwise.
-pub fn apply_remote_control(app: &AppHandle, desired: &RemoteControlConfig, state: &ControlState) {
+pub fn apply_remote_control<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    desired: &RemoteControlConfig,
+    state: &ControlState,
+) {
+    #[cfg(test)]
+    {
+        use tauri::Manager;
+        if let Some(observe) = app.try_state::<ApplyObserver>() {
+            observe(&app.state::<crate::config_io::ConfigState>(), desired);
+        }
+    }
     let deps = production_deps(app, state);
     apply_with(desired, state, &deps);
 }
 
-fn production_deps(app: &AppHandle, state: &ControlState) -> ApplyDeps {
+fn production_deps<R: tauri::Runtime>(app: &AppHandle<R>, state: &ControlState) -> ApplyDeps {
     let app = app.clone();
     let pending = state.pending.clone();
     let next_id = state.next_id.clone();
@@ -342,7 +358,7 @@ fn production_deps(app: &AppHandle, state: &ControlState) -> ApplyDeps {
             let process: Process = {
                 let app = app.clone();
                 let pending = pending.clone();
-                Arc::new(move |id, line| process_line(&app, &pending, id, line))
+                Arc::new(move |id, line| process_line(&app, &pending, id, line, REQUEST_TIMEOUT))
             };
             let next_id = next_id.clone();
             let slots = slots.clone();
@@ -469,6 +485,10 @@ pub fn handle_connection(
     _permit: Permit,
     stop: &AtomicBool,
 ) {
+    // trmx-245: on BSD/macOS, `accept()` inherits `O_NONBLOCK` from the non-blocking listener;
+    // clear it so `SO_RCVTIMEO` actually governs `read_until` instead of immediately failing with
+    // `WouldBlock` when the client has not written yet.
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(READ_IDLE_TIMEOUT));
     let mut writer = match stream.try_clone() {
         Ok(w) => w,
@@ -524,13 +544,19 @@ pub fn handle_connection(
     }
 }
 
-fn process_line(app: &AppHandle, pending: &Pending, id: u64, line: &str) -> Response {
+fn process_line<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    pending: &Pending,
+    id: u64,
+    line: &str,
+    timeout: Duration,
+) -> Response {
     match parse_request(line) {
         Ok(Request::Version) => Response::ok(
             id,
             Some(json!({ "app": env!("CARGO_PKG_VERSION"), "protocol": PROTOCOL_VERSION })),
         ),
-        Ok(_) => bridge_to_webview(app, pending, id, line),
+        Ok(_) => bridge_to_webview(app, pending, id, line, timeout),
         Err(e) => Response::err(id, e),
     }
 }
@@ -538,7 +564,13 @@ fn process_line(app: &AppHandle, pending: &Pending, id: u64, line: &str) -> Resp
 // Bridge a request to the webview and await its reply. The mutex is held ONLY for the brief insert/remove,
 // NEVER across emit or recv_timeout. A timed-out request removes its own pending sender — after that the
 // command's fate is unknown (it may still run); a late reply is logged by `control_response`.
-fn bridge_to_webview(app: &AppHandle, pending: &Pending, id: u64, line: &str) -> Response {
+fn bridge_to_webview<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    pending: &Pending,
+    id: u64,
+    line: &str,
+    timeout: Duration,
+) -> Response {
     let (tx, rx) = mpsc::channel();
     lock(pending).insert(id, tx);
     let request_json: JsonValue = serde_json::from_str(line).unwrap_or_else(|_| json!({}));
@@ -552,7 +584,7 @@ fn bridge_to_webview(app: &AppHandle, pending: &Pending, id: u64, line: &str) ->
         lock(pending).remove(&id);
         return Response::err(id, "control bridge unavailable");
     }
-    match rx.recv_timeout(REQUEST_TIMEOUT) {
+    match rx.recv_timeout(timeout) {
         Ok(v) => Response {
             id,
             ok: v.get("ok").and_then(JsonValue::as_bool).unwrap_or(false),
@@ -669,6 +701,119 @@ mod tests {
     // trmx-239 (M12): the uid/mode PRIMITIVES moved to termixion-platform (and their direct tests
     // with them); these remain because the ORCHESTRATION tests below still set and read modes.
     use std::os::unix::fs::PermissionsExt;
+
+    use crate::ipc_tests::Fixture;
+    use tauri::{Listener, Manager};
+
+    // Connect before accept so the nonblocking listener has a queued connection. The mock
+    // webview and the worker share the same managed pending map, just as at launch.
+    fn with_connection(
+        timeout: Duration,
+        exercise: impl FnOnce(
+            &Fixture,
+            &mut BufReader<UnixStream>,
+            &mpsc::Receiver<JsonValue>,
+            &AtomicBool,
+        ),
+    ) {
+        let ipc = Fixture::new();
+        let path = ipc.dir.path().join("c.sock");
+        let socket = create_socket(&path, SocketPathOrigin::Default).unwrap();
+        let (listener, _lock) = socket.into_parts();
+        let client = UnixStream::connect(&path).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let (tx, requests) = mpsc::channel();
+        ipc.app.listen("control:request", move |event| {
+            tx.send(serde_json::from_str(event.payload()).unwrap())
+                .unwrap();
+        });
+        let state = ipc.app.state::<ControlState>();
+        let app = ipc.app.handle().clone();
+        let pending = state.pending.clone();
+        let process: Process =
+            Arc::new(move |id, line| process_line(&app, &pending, id, line, timeout));
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                handle_connection(
+                    server,
+                    &process,
+                    &state.next_id,
+                    state.slots.try_acquire().unwrap(),
+                    &stop,
+                )
+            });
+            let mut reader = client_reader(client, Duration::from_secs(3));
+            exercise(&ipc, &mut reader, &requests, &stop);
+            drop(reader);
+            worker.join().unwrap();
+        });
+        assert!(lock(&state.pending).is_empty());
+    }
+
+    fn response(reader: &mut BufReader<UnixStream>) -> JsonValue {
+        serde_json::from_str(&read_line(reader)).unwrap()
+    }
+
+    #[test]
+    fn socket_version_is_local_and_ls_round_trips_through_ipc() {
+        with_connection(REQUEST_TIMEOUT, |ipc, client, requests, _| {
+            writeln!(client.get_mut(), r#"{{"cmd":"version"}}"#).unwrap();
+            assert_eq!(
+                response(client),
+                json!({"id":1,"ok":true,"result":{
+                    "app":env!("CARGO_PKG_VERSION"),"protocol":PROTOCOL_VERSION
+                }})
+            );
+            assert!(requests.try_recv().is_err());
+            writeln!(client.get_mut(), r#"{{"cmd":"ls"}}"#).unwrap();
+            let request = requests.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(request, json!({"id":2,"request":{"cmd":"ls"}}));
+            assert!(lock(&ipc.app.state::<ControlState>().pending).contains_key(&2));
+            ipc.invoke(
+                "control_response",
+                json!({"id":2,"payload":{"ok":true,"result":["pane"]}}),
+            )
+            .unwrap();
+            assert_eq!(
+                response(client),
+                json!({"id":2,"ok":true,"result":["pane"]})
+            );
+        });
+    }
+
+    #[test]
+    fn socket_timeout_removes_the_pending_reply() {
+        with_connection(Duration::from_millis(40), |ipc, client, requests, _| {
+            writeln!(client.get_mut(), r#"{{"cmd":"ls"}}"#).unwrap();
+            assert_eq!(
+                response(client),
+                json!({"id":1,"ok":false,"error":"timeout"})
+            );
+            assert_eq!(
+                requests.try_recv().unwrap(),
+                json!({"id":1,"request":{"cmd":"ls"}})
+            );
+            assert!(lock(&ipc.app.state::<ControlState>().pending).is_empty());
+        });
+    }
+
+    #[test]
+    fn socket_stop_during_bridge_finishes_current_reply_then_closes() {
+        with_connection(REQUEST_TIMEOUT, |ipc, client, requests, stop| {
+            writeln!(client.get_mut(), r#"{{"cmd":"ls"}}"#).unwrap();
+            let request = requests.recv_timeout(Duration::from_secs(3)).unwrap();
+            stop.store(true, Ordering::SeqCst);
+            ipc.invoke(
+                "control_response",
+                json!({"id":request["id"],"payload":{"ok":true}}),
+            )
+            .unwrap();
+            assert_eq!(response(client), json!({"id":1,"ok":true}));
+            // Keep our write side open. EOF must come from the worker before its idle deadline.
+            assert_eq!(client.read(&mut [0]).unwrap(), 0);
+        });
+    }
 
     fn tmp_dir(tag: &str) -> PathBuf {
         // Short names: macOS caps a unix-socket path at 104 bytes.

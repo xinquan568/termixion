@@ -265,8 +265,7 @@ pub fn themes_watch_spec() -> crate::fs_watch::WatchSpec {
 }
 
 /// trmx-238 (L7): this watcher's WAKE ACTION, with the emitter injected so a test can assert the
-/// event name — `tauri::AppHandle` is not constructible in a unit test. A bare signal: the
-/// frontend re-runs `themes_read` to pick up the change.
+/// event name. The frontend re-runs `themes_read` to pick up the change.
 pub fn on_themes_wake(emit: &dyn Fn(&str)) {
     emit(THEMES_WAKE_EVENT);
 }
@@ -281,6 +280,21 @@ mod tests {
 
     // trmx-238 (L7): the three watchers now share one loop, so each one's PARAMETERS and its WAKE
     // ACTION are pinned here — otherwise the dedupe could silently change a mode or an event name.
+    #[test]
+    fn atomic_replace_wakes_themes_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("night.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "before").unwrap();
+        let mut spec = themes_watch_spec();
+        spec.dir = dir.path().to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::fs_watch::assert_atomic_replace(spec, &path, "after", || {
+            on_themes_wake(&|event| tx.send(event.to_owned()).unwrap());
+        });
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["themes:changed"]);
+    }
+
     #[test]
     fn themes_watch_spec_is_flat_toml_only_and_debounced() {
         let spec = themes_watch_spec();

@@ -132,6 +132,53 @@ pub fn run_debounced(spec: &WatchSpec, on_wake: impl FnMut()) {
     drop(watcher);
 }
 
+/// Attach synchronously before the rename. Keep listening through another quiet period
+/// so a duplicate callback fails the test. Dropping the watcher ends the scoped worker.
+#[cfg(test)]
+pub fn assert_atomic_replace(
+    spec: WatchSpec,
+    path: &Path,
+    contents: &str,
+    mut wake: impl FnMut() + Send,
+) {
+    use std::sync::mpsc::RecvTimeoutError;
+
+    let tmp = path.with_file_name(".save.tmp");
+    std::thread::scope(|scope| {
+        // Poll real contents so the test also works where FSEvents delivery is sandboxed.
+        // Same-second replacements may have indistinguishable modification timestamps.
+        let (events_tx, events) = channel();
+        let config = notify::Config::default()
+            .with_compare_contents(true)
+            .with_manual_polling();
+        let mut watcher = notify::PollWatcher::new(events_tx, config).unwrap();
+        watcher.watch(&spec.dir, spec.mode).unwrap();
+        let (tx, rx) = channel();
+        let debounce = spec.debounce;
+        let worker = scope.spawn(move || {
+            run_watcher_with(&spec, events, || {
+                wake();
+                tx.send(std::time::Instant::now()).unwrap();
+            })
+        });
+        std::fs::write(&tmp, contents).unwrap();
+        let start = std::time::Instant::now();
+        std::fs::rename(tmp, path).unwrap();
+        watcher.poll().unwrap();
+        let first = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("rename should wake watcher");
+        assert!(first.duration_since(start) >= debounce);
+        assert_eq!(
+            rx.recv_timeout(debounce * 2),
+            Err(RecvTimeoutError::Timeout)
+        );
+        drop(watcher);
+        worker.join().unwrap();
+        assert!(rx.try_recv().is_err());
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

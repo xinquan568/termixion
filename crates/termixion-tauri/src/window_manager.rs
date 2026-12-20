@@ -68,25 +68,68 @@ pub fn open_settings_window(app: AppHandle, section: Option<String>) -> Result<(
         .map_err(|error| IpcError::internal(error.to_string()))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum SettingsAction<'a> {
+    Center,
+    Unminimize,
+    Show,
+    Focus,
+    Navigate(&'a str),
+}
+
+// MockRuntime always reports is_minimized() == false and its focus methods are no-ops.
+// Keep the decisions observable independently of the native window implementation.
+fn present_settings<'a, W>(
+    existing: Option<W>,
+    section: Option<&'a str>,
+    create: impl FnOnce() -> tauri::Result<W>,
+    is_minimized: impl FnOnce(&W) -> bool,
+    mut perform: impl FnMut(&W, SettingsAction<'a>),
+) -> tauri::Result<()> {
+    let Some(window) = existing else {
+        let window = create()?;
+        perform(&window, SettingsAction::Center);
+        perform(&window, SettingsAction::Show);
+        return Ok(());
+    };
+    if is_minimized(&window) {
+        perform(&window, SettingsAction::Unminimize);
+    }
+    perform(&window, SettingsAction::Show);
+    perform(&window, SettingsAction::Focus);
+    if let Some(section) = section {
+        perform(&window, SettingsAction::Navigate(section));
+    }
+    Ok(())
+}
+
 /// Create or focus the singleton settings window; with `section`, land on (or navigate an already
 /// open window to) that page.
 pub fn show_settings_window<R: Runtime>(
     app: &AppHandle<R>,
     section: Option<&str>,
 ) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
-        if window.is_minimized().unwrap_or(false) {
-            let _ = window.unminimize();
-        }
-        let _ = window.show();
-        let _ = window.set_focus();
-        if let Some(s) = section {
-            // Broadcast (vmark does the same): only the settings window listens for it.
-            let _ = app.emit(SETTINGS_NAVIGATE_EVENT, s);
-        }
-        return Ok(());
-    }
+    present_settings(
+        app.get_webview_window(SETTINGS_WINDOW_LABEL),
+        section,
+        || create_settings_window(app, section),
+        |window| window.is_minimized().unwrap_or(false),
+        |window, action| {
+            let _ = match action {
+                SettingsAction::Center => window.center(),
+                SettingsAction::Unminimize => window.unminimize(),
+                SettingsAction::Show => window.show(),
+                SettingsAction::Focus => window.set_focus(),
+                SettingsAction::Navigate(section) => app.emit(SETTINGS_NAVIGATE_EVENT, section),
+            };
+        },
+    )
+}
 
+fn create_settings_window<R: Runtime>(
+    app: &AppHandle<R>,
+    section: Option<&str>,
+) -> tauri::Result<tauri::WebviewWindow<R>> {
     let builder = WebviewWindowBuilder::new(
         app,
         SETTINGS_WINDOW_LABEL,
@@ -99,15 +142,72 @@ pub fn show_settings_window<R: Runtime>(
     // Built hidden, then centered and shown, to avoid a position flash (vmark's recipe).
     .visible(false)
     .focused(true);
-    let window = apply_macos_titlebar(builder).build()?;
-    let _ = window.center();
-    let _ = window.show();
-    Ok(())
+    apply_macos_titlebar(builder).build()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_is_created_once_and_navigates_only_on_reuse() {
+        use tauri::Listener;
+        let app = tauri::test::mock_app();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.listen(SETTINGS_NAVIGATE_EVENT, move |event| {
+            tx.send(serde_json::from_str::<String>(event.payload()).unwrap())
+                .unwrap();
+        });
+        show_settings_window(app.handle(), Some("general")).unwrap();
+        let window = app.get_webview_window(SETTINGS_WINDOW_LABEL).unwrap();
+        assert!(window.is_visible().unwrap());
+        assert!(rx.try_recv().is_err());
+
+        show_settings_window(app.handle(), Some("about")).unwrap();
+        assert_eq!(app.webview_windows().len(), 1);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["about"]);
+    }
+
+    #[test]
+    fn settings_centers_on_creation_and_restores_before_focus_on_reuse() {
+        use SettingsAction::*;
+        let mut actions = Vec::new();
+        let mut existing = None;
+        present_settings(
+            existing,
+            Some("general"),
+            || {
+                existing = Some(1);
+                Ok(1)
+            },
+            |_| panic!("new window should not be minimized"),
+            |_, action| actions.push(action),
+        )
+        .unwrap();
+        assert_eq!(actions, [Center, Show]);
+
+        actions.clear();
+        present_settings(
+            existing,
+            Some("about"),
+            || panic!("must reuse the singleton"),
+            |_| true,
+            |_, action| actions.push(action),
+        )
+        .unwrap();
+        assert_eq!(actions, [Unminimize, Show, Focus, Navigate("about")]);
+
+        actions.clear();
+        present_settings(
+            existing,
+            None,
+            || panic!("must reuse the singleton"),
+            |_| false,
+            |_, action| actions.push(action),
+        )
+        .unwrap();
+        assert_eq!(actions, [Show, Focus]);
+    }
 
     #[test]
     fn settings_url_routes_the_frontend_surface() {

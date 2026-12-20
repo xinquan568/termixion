@@ -182,7 +182,7 @@ fn notify_session(app: &tauri::AppHandle, session_id: SessionId, text: &str) {
 /// trmx-237 (grill H4): spawn a session and, when the requested working directory could not be honored,
 /// tell the user in the pane itself. Extracted from `open_pty` so the behaviour is testable over a fake
 /// factory (R8) — the handler body past this point is adapter wiring (poller gate, credit cell, hand-off
-/// channel, pump + batch sender) whose coverage is trmx-245's scope.
+/// channel, pump + batch sender) covered through `open_session`.
 ///
 /// The notice is emitted only after a SUCCESSFUL spawn: a failed spawn has no session to write into, and
 /// its error is already surfaced to the caller.
@@ -257,33 +257,61 @@ pub(crate) fn open_pty(
         spec.env.extend(env);
     }
 
-    let spawned = open_session_with(
+    let exit_app = app.clone();
+    open_session(
+        &state,
+        &spec,
+        |registry| {
+            open_session_with(
+                registry,
+                &PlatformPtyFactory,
+                &spec,
+                PtySize::new(rows, cols),
+                cwd_fallback.as_ref(),
+                |session_id, notice| notify_session(&app, session_id, notice),
+            )
+        },
+        |success| {
+            // trmx-238 (M18/D9): the enhancement verdict is committed HERE — after the spawn resolved, and
+            // only when it succeeded — so a session that never started can never claim "Active". Ordered
+            // before the `?` so the failure path is the tested one.
+            if enhancements_io::commit_after_spawn(
+                success,
+                &app.state::<enhancements_io::EnhancementsState>(),
+                enhancement_decision.status.clone(),
+            ) {
+                let _ = app.emit(
+                    enhancements_io::ENHANCEMENTS_STATUS_EVENT,
+                    &enhancement_decision.status,
+                );
+                config_io::emit_config_warnings(&app, &app.state::<config_io::ConfigState>());
+            }
+        },
+        |reader, cell, on_done| spawn_threads(reader, cell, on_done, channel),
+        move |event, payload| {
+            let _ = exit_app.emit(event, payload);
+        },
+    )
+}
+
+type OnDone = Box<dyn FnOnce() + Send>;
+
+/// Publish the session before handing the reader to workers that may immediately finish.
+fn open_session(
+    state: &PtyState,
+    spec: &SessionSpec,
+    spawn: impl FnOnce(&mut SessionRegistry) -> Result<(SessionId, Box<dyn PtyReader>), PtyError>,
+    after_spawn: impl FnOnce(bool),
+    spawn_threads: impl FnOnce(Box<dyn PtyReader>, Arc<CreditCell>, OnDone),
+    emit: impl FnOnce(&str, PtyExited) + Send + 'static,
+) -> Result<SessionInfo, IpcError> {
+    let spawned = spawn(
         &mut *state
             .registry
             .lock()
             .map_err(|_| IpcError::internal("pty state poisoned"))?,
-        &PlatformPtyFactory,
-        &spec,
-        PtySize::new(rows, cols),
-        cwd_fallback.as_ref(),
-        |session_id, notice| notify_session(&app, session_id, notice),
     );
-
-    // trmx-238 (M18/D9): the enhancement verdict is committed HERE — after the spawn resolved, and
-    // only when it succeeded — so a session that never started can never claim "Active". Ordered
-    // before the `?` so the failure path is the tested one.
-    if enhancements_io::commit_after_spawn(
-        spawned.is_ok(),
-        &app.state::<enhancements_io::EnhancementsState>(),
-        enhancement_decision.status.clone(),
-    ) {
-        let _ = app.emit(
-            enhancements_io::ENHANCEMENTS_STATUS_EVENT,
-            &enhancement_decision.status,
-        );
-        config_io::emit_config_warnings(&app, &app.state::<config_io::ConfigState>());
-    }
-
+    after_spawn(spawned.is_ok());
     let (id, reader) = spawned?;
 
     // trmx-75: a session now exists to watch — wake the title poller out of its zero-session
@@ -303,6 +331,27 @@ pub(crate) fn open_pty(
         credits.insert(id, Arc::clone(&cell));
     }
     let credits_map = Arc::clone(&state.credits);
+    let on_done = Box::new(move || {
+        if let Ok(mut credits) = credits_map.lock() {
+            credits.remove(&id);
+        }
+        let _ = registry.lock().map(|mut r| r.close(id));
+        emit("pty:exited", PtyExited { session_id: id });
+    });
+    spawn_threads(reader, cell, on_done);
+
+    Ok(SessionInfo {
+        session_id: id,
+        title: program_title(&spec.program),
+    })
+}
+
+fn spawn_threads(
+    reader: Box<dyn PtyReader>,
+    cell: Arc<CreditCell>,
+    on_done: OnDone,
+    channel: Channel<tauri::ipc::Response>,
+) {
     let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(PTY_HANDOFF_CHUNKS);
     std::thread::spawn(move || {
         termixion_core::pump(
@@ -323,20 +372,9 @@ pub(crate) fn open_pty(
                 cell.consume_floored(batch.len() as i64, PTY_CREDIT_WAIT, PTY_CREDIT_FLOOR);
                 channel.send(tauri::ipc::Response::new(batch)).is_ok()
             },
-            move || {
-                if let Ok(mut credits) = credits_map.lock() {
-                    credits.remove(&id);
-                }
-                let _ = registry.lock().map(|mut r| r.close(id));
-                let _ = app.emit("pty:exited", PtyExited { session_id: id });
-            },
+            on_done,
         );
     });
-
-    Ok(SessionInfo {
-        session_id: id,
-        title: program_title(&spec.program),
-    })
 }
 
 /// Send keystrokes (raw bytes from xterm `onData`) to the session's PTY.
@@ -400,6 +438,77 @@ pub(crate) fn close_pty(session_id: u64, state: State<'_, PtyState>) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn open_fake(
+        state: &PtyState,
+        start: impl FnOnce(Arc<CreditCell>, OnDone),
+        emit: impl FnOnce(&str, PtyExited) + Send + 'static,
+    ) -> SessionInfo {
+        let spec = SessionSpec::shell("/bin/test-shell");
+        open_session(
+            state,
+            &spec,
+            |registry| {
+                registry.spawn(
+                    &termixion_core::fake::SeparableFakePtyFactory,
+                    &spec,
+                    PtySize::default(),
+                )
+            },
+            |success| assert!(success),
+            |_, cell, done| start(cell, done),
+            emit,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn credit_is_registered_before_spawning_threads() {
+        let state = PtyState::default();
+        let info = open_fake(
+            &state,
+            |cell, done| {
+                let id = state.registry.lock().unwrap().ids()[0];
+                let registered = state
+                    .credits
+                    .lock()
+                    .unwrap()
+                    .get(&id)
+                    .cloned()
+                    .expect("credit must be visible before the worker starts");
+                assert!(Arc::ptr_eq(&registered, &cell));
+                done(); // even a worker that exits synchronously must leave no stale credit
+            },
+            |_, _| {},
+        );
+        assert_eq!(info.title, "test-shell");
+        assert!(state.credits.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn on_done_reaps_before_emitting_one_exit() {
+        let state = PtyState::default();
+        let mut finish = None;
+        let registry = state.registry.clone();
+        let credits = state.credits.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let info = open_fake(
+            &state,
+            |_, done| finish = Some(done),
+            move |event, payload| {
+                assert!(registry.lock().unwrap().is_empty());
+                assert!(credits.lock().unwrap().is_empty());
+                tx.send((event.to_owned(), payload.session_id)).unwrap();
+            },
+        );
+        assert_eq!(state.registry.lock().unwrap().ids(), [info.session_id]);
+        assert!(rx.try_recv().is_err());
+        finish.unwrap()();
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [("pty:exited".into(), info.session_id)]
+        );
+    }
 
     #[test]
     fn program_title_is_the_program_basename_with_a_shell_fallback() {

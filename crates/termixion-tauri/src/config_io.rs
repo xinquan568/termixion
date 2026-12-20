@@ -61,8 +61,25 @@ pub fn config_path() -> PathBuf {
 
 /// The config backbone's managed state: the last config the app applied (the diff base for
 /// file-watch events) and the hash of the last bytes WE wrote (the self-echo latch, D6).
-#[derive(Default)]
-pub struct ConfigState(Mutex<ConfigInner>);
+pub struct ConfigState {
+    path: PathBuf,
+    inner: Mutex<ConfigInner>,
+}
+
+impl ConfigState {
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            inner: Mutex::default(),
+        }
+    }
+}
+
+impl Default for ConfigState {
+    fn default() -> Self {
+        Self::new(config_path())
+    }
+}
 
 #[derive(Default)]
 struct ConfigInner {
@@ -511,7 +528,7 @@ fn shell_validity_warning(config: &Config, valid: impl Fn(&str) -> bool) -> Opti
 /// trmx-206: the [shell] enhancement config for the spawn path, from the same cache.
 pub fn shell_config(state: &ConfigState) -> termixion_core::config::ShellConfig {
     state
-        .0
+        .inner
         .lock()
         .ok()
         .map(|inner| inner.last.shell.clone())
@@ -520,7 +537,7 @@ pub fn shell_config(state: &ConfigState) -> termixion_core::config::ShellConfig 
 
 pub fn configured_shell(state: &ConfigState) -> Option<String> {
     state
-        .0
+        .inner
         .lock()
         .ok()
         .map(|inner| inner.last.terminal.shell.clone())
@@ -551,7 +568,9 @@ fn emit_config_warnings_with(
     state: &ConfigState,
     valid: impl Fn(&str) -> bool,
 ) {
-    let Ok(inner) = state.0.lock() else { return };
+    let Ok(inner) = state.inner.lock() else {
+        return;
+    };
     let warnings = warnings_for_surface(
         &inner.last_warnings,
         &inner.last,
@@ -566,7 +585,7 @@ fn emit_config_warnings_with(
 
 /// The app's recorded enhancement status, or `NotObserved` before the state is managed (every
 /// unit test and the earliest start-up moments).
-fn enhancements_status_of(app: &tauri::AppHandle) -> EnhancementsStatus {
+fn enhancements_status_of<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> EnhancementsStatus {
     app.try_state::<crate::enhancements_io::EnhancementsState>()
         .map(|state| crate::enhancements_io::read_status(&state))
         .unwrap_or_default()
@@ -579,15 +598,18 @@ fn enhancements_status_of(app: &tauri::AppHandle) -> EnhancementsStatus {
 /// Read the config file for the frontend registry: present-only registry-keyed values +
 /// warnings. Also (re)bases the watcher's diff state on what was read.
 #[tauri::command]
-pub fn config_read(app: tauri::AppHandle, state: State<'_, ConfigState>) -> ConfigReadResponse {
-    let path = config_path();
+pub fn config_read<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, ConfigState>,
+) -> ConfigReadResponse {
+    let path = &state.path;
     // trmx-238 (M15): classify, never `.ok()` — an unreadable file must not masquerade as absent.
-    let read = classify_read(std::fs::read_to_string(&path));
+    let read = classify_read(std::fs::read_to_string(path));
     let text = match &read {
         FileRead::Text(text) => text.clone(),
         FileRead::Absent | FileRead::Unreadable(_) => String::new(),
     };
-    let mut response = read_response_from(read, &path);
+    let mut response = read_response_from(read, path);
     // trmx-238 (M15/D4): the Unreadable warning is SYNTHESIZED from the tracked read health, never
     // cached into `last_warnings` — it describes this READ, not a parse. Recording it on the state
     // (rather than splicing it onto this one response) is what keeps it alive across the wholesale
@@ -613,7 +635,7 @@ pub fn config_read(app: tauri::AppHandle, state: State<'_, ConfigState>) -> Conf
         &enhancements_status_of(&app),
         unreadable.as_deref(),
     );
-    match state.0.lock() {
+    match state.inner.lock() {
         Ok(mut inner) => {
             inner.last = config;
             inner.last_warnings = parse_warnings;
@@ -632,7 +654,8 @@ pub fn config_read(app: tauri::AppHandle, state: State<'_, ConfigState>) -> Conf
 /// `apply_remote_control` consumes the same parse. `config_read` stays a projection that
 /// re-reads to rebase; the watcher keeps the cache current afterwards.
 pub fn hydrate(app: &tauri::AppHandle) -> Config {
-    hydrate_at(&config_path(), &app.state::<ConfigState>())
+    let state = app.state::<ConfigState>();
+    hydrate_at(&state.path, &state)
 }
 
 /// The path-parameterised half of [`hydrate`] (tests drive it against a temp dir).
@@ -643,7 +666,7 @@ pub fn hydrate_at(path: &Path, state: &ConfigState) -> Config {
         FileRead::Unreadable(message) => (String::new(), Some(message)),
     };
     let (config, parse_warnings) = parse_config(&text);
-    match state.0.lock() {
+    match state.inner.lock() {
         Ok(mut inner) => {
             inner.last = config.clone();
             inner.last_warnings = parse_warnings;
@@ -662,7 +685,7 @@ pub fn hydrate_at(path: &Path, state: &ConfigState) -> Config {
 /// path's shell config already is).
 pub fn keys_from_state(state: &ConfigState) -> BTreeMap<String, String> {
     state
-        .0
+        .inner
         .lock()
         .ok()
         .map(|inner| inner.last.keys.clone())
@@ -679,18 +702,18 @@ pub fn keys_read(state: State<'_, ConfigState>) -> BTreeMap<String, String> {
 /// Persist one registry-keyed setting into the config file (comment-preserving, atomic,
 /// lazily creating the file from the commented template).
 #[tauri::command]
-pub fn config_write(
-    app: tauri::AppHandle,
+pub fn config_write<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: State<'_, ConfigState>,
     control_state: State<'_, crate::control::ControlState>,
     key: String,
     value: JsonValue,
 ) -> Result<(), IpcError> {
-    let (hash, config, parse_warnings) = write_key_at(&config_path(), &key, &value)?;
+    let (hash, config, parse_warnings) = write_key_at(&state.path, &key, &value)?;
     // trmx-101: an app-originated write suppresses the watcher's self-echo, so apply remote_control here.
     let new_remote_control = config.remote_control.clone();
     let mut inner = state
-        .0
+        .inner
         .lock()
         .map_err(|_| IpcError::internal("config state poisoned"))?;
     inner.last_write_hash = Some(hash);
@@ -705,14 +728,14 @@ pub fn config_write(
 
 /// Reset the config file to the pristine commented template (every key back to its default).
 #[tauri::command]
-pub fn config_reset_all(
-    app: tauri::AppHandle,
+pub fn config_reset_all<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: State<'_, ConfigState>,
     control_state: State<'_, crate::control::ControlState>,
 ) -> Result<(), IpcError> {
-    let hash = reset_all_at(&config_path())?;
+    let hash = reset_all_at(&state.path)?;
     let mut inner = state
-        .0
+        .inner
         .lock()
         .map_err(|_| IpcError::internal("config state poisoned"))?;
     inner.last_write_hash = Some(hash);
@@ -730,8 +753,8 @@ pub fn config_reset_all(
 /// is capability-denied).
 #[tauri::command]
 pub fn config_open_file(app: tauri::AppHandle) -> Result<(), IpcError> {
-    let path = config_path();
-    // Deliberately NO ConfigState touch (no last_write_hash latch, no diff-base update): the
+    let path = app.state::<ConfigState>().path.clone();
+    // Deliberately NO cache update (no last_write_hash latch, no diff-base update): the
     // watcher must observe the materialization write and apply it normally — the template parses
     // to pure defaults, and latching would wrongly suppress the default-state transition after
     // an external delete.
@@ -754,7 +777,8 @@ const CONFIG_DEBOUNCE: Duration = Duration::from_millis(250);
 /// Best-effort decoration like the title poller: any setup failure logs and disables watching
 /// rather than failing the app.
 pub fn run_config_watcher(app: tauri::AppHandle) {
-    let Some(spec) = config_watch_spec() else {
+    let path = app.state::<ConfigState>().path.clone();
+    let Some(spec) = config_watch_spec(&path) else {
         log::warn!("termixion: config path has no parent; config file watching disabled");
         return;
     };
@@ -767,15 +791,14 @@ pub fn run_config_watcher(app: tauri::AppHandle) {
         );
         return;
     }
-    let path = config_path();
     crate::fs_watch::run_debounced(&spec, || on_config_file_event(&app, &path));
 }
 
 /// trmx-238 (L7): this watcher's parameters, named so a unit test can pin them without starting a
 /// watcher. We watch the config file's PARENT (`NonRecursive`) because editors replace the file by
 /// rename; the filter keeps the temp-file traffic of atomic writes (ours and editors') out.
-pub fn config_watch_spec() -> Option<crate::fs_watch::WatchSpec> {
-    let parent = config_path().parent().map(Path::to_path_buf)?;
+pub fn config_watch_spec(path: &Path) -> Option<crate::fs_watch::WatchSpec> {
+    let parent = path.parent().map(Path::to_path_buf)?;
     Some(crate::fs_watch::WatchSpec {
         dir: parent,
         mode: notify::RecursiveMode::NonRecursive,
@@ -792,7 +815,7 @@ fn is_config_file(path: &Path) -> bool {
 
 /// One debounced watcher wake: read the file (unreadable/absent → empty text → pure defaults),
 /// run the pure [`apply_file_text`] decision, and broadcast the outcome.
-fn on_config_file_event(app: &tauri::AppHandle, path: &Path) {
+fn on_config_file_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, path: &Path) {
     // trmx-238 (M15): an unreadable file skips the wake outright, and a briefly-absent one is
     // re-read once before we believe it — `unwrap_or_default()` used to turn both into "" and
     // broadcast a full revert-to-defaults over the user's live UI.
@@ -800,7 +823,7 @@ fn on_config_file_event(app: &tauri::AppHandle, path: &Path) {
         return;
     };
     let state = app.state::<ConfigState>();
-    let Ok(mut inner) = state.0.lock() else {
+    let Ok(mut inner) = state.inner.lock() else {
         log::warn!("termixion: config state poisoned; dropping a config file event");
         return;
     };
@@ -859,6 +882,111 @@ mod tests {
     // trmx-244: diff_configs moved out of this module's production path with apply_file_text; only
     // this suite's keys-map test still needs it, so it is imported here rather than crate-wide.
     use termixion_core::diff_configs;
+
+    use crate::ipc_tests::Fixture;
+    use tauri::Listener;
+
+    #[test]
+    fn ipc_write_latches_before_remote_control_and_suppresses_its_echo() {
+        let ipc = Fixture::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let observer: crate::control::ApplyObserver = Box::new(move |state, desired| {
+            let inner = state
+                .inner
+                .try_lock()
+                .expect("release config lock before apply");
+            tx.send((inner.last_write_hash, inner.last.clone(), desired.clone()))
+                .unwrap();
+        });
+        assert!(ipc.app.manage(observer));
+        let path = ipc.dir.path().join(CONFIG_FILE_NAME);
+        let read = ipc.invoke("config_read", json!({})).unwrap();
+        assert_eq!(read["path"], path.to_str().unwrap());
+        assert_eq!(read["exists"], false);
+        ipc.invoke(
+            "config_write",
+            json!({"key":"remote_control.enabled","value":true}),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let config = parse_config(&text).0;
+        assert!(config.remote_control.enabled);
+        let (hash, cached, desired) = rx.try_recv().expect("apply on write");
+        assert_eq!(hash, Some(text_hash(&text)));
+        assert_eq!(cached, config);
+        assert_eq!(desired, config.remote_control);
+
+        let (warnings, emitted) = std::sync::mpsc::channel();
+        ipc.app
+            .listen("config:warnings", move |_| warnings.send(()).unwrap());
+        on_config_file_event(ipc.app.handle(), &path);
+        assert!(
+            emitted.try_recv().is_err(),
+            "echo emitted a warning refresh"
+        );
+        assert!(rx.try_recv().is_err(), "echo applied remote control twice");
+    }
+
+    #[test]
+    fn ipc_reset_restores_template_cache_and_remote_control_defaults() {
+        let ipc = Fixture::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let observer: crate::control::ApplyObserver = Box::new(move |_, desired| {
+            tx.send(desired.enabled).unwrap();
+        });
+        assert!(ipc.app.manage(observer));
+        ipc.invoke(
+            "config_write",
+            json!({"key":"remote_control.enabled","value":true}),
+        )
+        .unwrap();
+        ipc.invoke("config_reset_all", json!({})).unwrap();
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [true, false]);
+        let path = ipc.dir.path().join(CONFIG_FILE_NAME);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), DEFAULT_TEMPLATE);
+        {
+            let state = ipc.app.state::<ConfigState>();
+            let inner = state.inner.lock().unwrap();
+            assert_eq!(inner.last, Config::default());
+            assert_eq!(inner.last_write_hash, Some(text_hash(DEFAULT_TEMPLATE)));
+            assert!(inner.last_warnings.is_empty());
+        }
+        let read = ipc.invoke("config_read", json!({})).unwrap();
+        assert_eq!(read["values"], json!({}));
+        assert_eq!(read["warnings"], json!([]));
+    }
+
+    #[test]
+    fn atomic_replace_wakes_config_once_and_keys_edit_clears_latch() {
+        let ipc = Fixture::new();
+        let path = ipc.dir.path().join(CONFIG_FILE_NAME);
+        ipc.invoke(
+            "config_write",
+            json!({"key":"terminal.fontSize","value":16}),
+        )
+        .unwrap();
+        let state = ipc.app.state::<ConfigState>();
+        assert!(state.inner.lock().unwrap().last_write_hash.is_some());
+        let (tx, rx) = std::sync::mpsc::channel();
+        ipc.app.listen("keys:changed", move |event| {
+            tx.send(event.payload().to_owned()).unwrap()
+        });
+        let text = format!(
+            "{}\n[keys]\n\"cmd+d\" = \"pane.split-below\"\n",
+            std::fs::read_to_string(&path).unwrap()
+        );
+        let spec = config_watch_spec(&path).unwrap();
+        let app = ipc.app.handle().clone();
+        crate::fs_watch::assert_atomic_replace(spec, &path, &text, || {
+            on_config_file_event(&app, &path);
+        });
+        assert_eq!(state.inner.lock().unwrap().last_write_hash, None);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["null"]);
+        assert_eq!(
+            ipc.invoke("keys_read", json!({})).unwrap(),
+            json!({"cmd+d":"pane.split-below"})
+        );
+    }
 
     // --- path resolution -----------------------------------------------------------------
 
@@ -1377,7 +1505,7 @@ mod tests {
     // `on_config_file_event`, already covered by the transient-read-guard tests below.
     #[test]
     fn config_watch_spec_watches_the_parent_dir_for_termixion_toml_only() {
-        let spec = config_watch_spec().expect("the config path has a parent");
+        let spec = config_watch_spec(&config_path()).expect("the config path has a parent");
         assert_eq!(spec.dir, config_path().parent().expect("parent"));
         assert_eq!(spec.mode, notify::RecursiveMode::NonRecursive);
         assert_eq!(spec.debounce, CONFIG_DEBOUNCE);
@@ -1586,7 +1714,7 @@ mod tests {
         )
         .expect("write the config");
         let state = ConfigState::default();
-        state.0.lock().expect("lock").last_write_hash = Some(7); // a stale self-echo latch
+        state.inner.lock().expect("lock").last_write_hash = Some(7); // a stale self-echo latch
         let config = hydrate_at(&path, &state);
         assert_eq!(config.terminal.shell, "/bin/zsh");
         assert_eq!(
@@ -1602,7 +1730,7 @@ mod tests {
                 .map(String::as_str),
             Some("tab.new")
         );
-        let inner = state.0.lock().expect("lock");
+        let inner = state.inner.lock().expect("lock");
         assert_eq!(inner.last, config);
         assert_eq!(
             inner.last_warnings,
@@ -1627,7 +1755,7 @@ mod tests {
         let state = ConfigState::default();
         let config = hydrate_at(&path, &state);
         assert_eq!(config, Config::default());
-        let inner = state.0.lock().expect("lock");
+        let inner = state.inner.lock().expect("lock");
         assert_eq!(inner.last, Config::default());
         assert!(inner.last_warnings.is_empty());
         assert_eq!(
@@ -1648,7 +1776,7 @@ mod tests {
         // Exactly what config_read does with an unreadable file: defaults, and the read health
         // tracked separately so the M15 banner survives later wholesale rebuilds (trmx-238).
         assert_eq!(config, Config::default());
-        let inner = state.0.lock().expect("lock");
+        let inner = state.inner.lock().expect("lock");
         assert!(
             inner.last_unreadable.is_some(),
             "{:?}",
@@ -1664,7 +1792,7 @@ mod tests {
     #[test]
     fn keys_from_state_serves_the_cache() {
         let state = ConfigState::default();
-        state.0.lock().expect("lock").last.keys.insert(
+        state.inner.lock().expect("lock").last.keys.insert(
             "ctrl+alt+shift+f13".to_string(),
             "pane.split-right".to_string(),
         );
