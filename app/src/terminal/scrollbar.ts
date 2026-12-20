@@ -317,18 +317,10 @@ export function attachScrollbar(
   const scrollSub = terminal.onScroll(recompute);
   const bufferSub = terminal.buffer.onBufferChange(recompute);
 
-  // trmx-41: xterm's public `onScroll` is SUPPRESSED for user-initiated viewport scrolling. A wheel /
-  // trackpad / keyboard scroll-back goes through the Viewport, which requests its `scrollLines` with
-  // `suppressScrollEvent: true`; `BufferService.scrollLines` then fires `onScroll` only when that flag is
-  // false (`t || this._onScroll.fire(...)`). So the bar above would never appear *while the user scrolls*
-  // — only for content-driven / programmatic scrolls. The `.xterm-viewport` element's native DOM `scroll`
-  // event, by contrast, fires for every viewport move, so we listen there too. xterm registers its own
-  // viewport scroll handler during `terminal.open()` (before this attach), so by the time ours runs the
-  // buffer's `viewportY` has already been updated. The element is absent under fakes (headless tests with
-  // no real xterm DOM); we simply skip it then.
-  const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
-  const onViewportScroll = () => recompute();
-  viewport?.addEventListener("scroll", onViewportScroll, { passive: true });
+  // trmx-279: xterm 6 replaced the natively-scrollable `.xterm-viewport` with a JS-driven
+  // `.xterm-scrollable-element` whose `onRequestScrollLines` calls `super.scrollLines(e, false)` —
+  // so `terminal.onScroll` now fires for user-initiated scrolls too (the trmx-41 `.xterm-viewport`
+  // native `scroll` workaround is no longer needed).
 
   // Hover detection: the pointer is "over the scrollbar" when it is within (hover-width + gap) cell
   // widths of the host's right edge. The overlay stays pointer-events:none, so we read pointer x off the
@@ -360,7 +352,6 @@ export function attachScrollbar(
     dispose() {
       scrollSub.dispose();
       bufferSub.dispose();
-      viewport?.removeEventListener("scroll", onViewportScroll);
       host.removeEventListener("mousemove", onMouseMove);
       host.removeEventListener("mouseleave", onMouseLeave);
       overlay.container.remove();

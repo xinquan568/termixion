@@ -358,14 +358,17 @@ body {
 }
 
 /*
- * trmx-41 — suppress xterm's own viewport scrollbar; the Kitty-style overlay below is the only bar. The
- * viewport stays scrollable (wheel / keyboard), it just draws no native track. Tauri on macOS is a
- * WKWebView, so `::-webkit-scrollbar` is the effective rule; `scrollbar-width` covers other engines.
+ * trmx-41 / trmx-279 — suppress xterm's own scrollbar; the Kitty-style overlay below is the only bar.
+ * xterm 6 renders a JS-driven `.xterm-scrollable-element > .scrollbar` in place of a natively-scrollable
+ * `.xterm-viewport`; we hide both while keeping wheel/keyboard scrolling active.
  */
 .terminal-host .xterm-viewport {
   scrollbar-width: none;
 }
 .terminal-host .xterm-viewport::-webkit-scrollbar {
+  display: none;
+}
+.terminal-host .xterm-scrollable-element > .scrollbar {
   display: none;
 }
 
