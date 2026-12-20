@@ -452,3 +452,6 @@ mod tests {
         assert_eq!(v, termixion_platform::CORE_VERSION);
     }
 }
+
+#[cfg(test)]
+mod ipc_tests;

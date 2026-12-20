@@ -311,7 +311,7 @@ mod tests {
             "close_acknowledged",
         ];
 
-        const SOURCES: [(&str, &str); 18] = [
+        const SOURCES: [(&str, &str); 19] = [
             ("main", include_str!("main.rs")),
             ("close_gate", include_str!("close_gate.rs")),
             ("config_io", include_str!("config_io.rs")),
@@ -319,6 +319,7 @@ mod tests {
             ("enhancements_io", include_str!("enhancements_io.rs")),
             ("fs_watch", include_str!("fs_watch.rs")),
             ("ipc_error", include_str!("ipc_error.rs")),
+            ("ipc_tests", include_str!("ipc_tests.rs")),
             ("launch", include_str!("launch.rs")),
             ("logging", include_str!("logging.rs")),
             ("menu", include_str!("menu.rs")),
