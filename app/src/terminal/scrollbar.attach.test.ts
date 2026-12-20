@@ -142,48 +142,30 @@ describe("attachScrollbar", () => {
     sb.dispose();
   });
 
-  it("recomputes on a native viewport scroll (the wheel path that does NOT fire terminal.onScroll)", () => {
-    // Reproduces trmx-41: xterm SUPPRESSES its public `onScroll` for user-initiated viewport scrolling —
-    // the Viewport requests its scrollLines with suppressScrollEvent=true, so a wheel / trackpad /
-    // keyboard scroll-back never fires `onScroll`. The overlay must therefore also react to the
-    // `.xterm-viewport` element's native `scroll` event, or it stays hidden the whole time the user
-    // scrolls back through the scrollback.
+  it("recomputes on terminal.onScroll when scrolling back and returning to the live bottom (trmx-279)", () => {
+    // trmx-279: under xterm 6, user-initiated scrolling through `.xterm-scrollable-element` calls
+    // `super.scrollLines(e, false)`, so `terminal.onScroll` fires for both user and programmatic scrolls.
     const host = makeHost();
-    const viewport = document.createElement("div");
-    viewport.className = "xterm-viewport";
-    host.appendChild(viewport);
-
     const fake = makeFakeTerminal();
     const sb = attachScrollbar(host, fake.terminal);
     const container = host.querySelector(".termixion-scrollbar") as HTMLElement;
     const thumb = host.querySelector(".termixion-scrollbar__thumb") as HTMLElement;
 
-    // The user wheels back: xterm has updated the buffer's viewportY but fires NO onScroll. We
-    // deliberately do NOT call fake.fireScroll() — only the native viewport scroll event is dispatched.
     fake.active.viewportY = 40;
-    viewport.dispatchEvent(new Event("scroll"));
+    fake.fireScroll();
 
     expect(container.style.display).toBe("");
     expect(thumb.style.height).not.toBe("");
 
-    // Back to the live bottom, again via the native scroll event only → hidden.
     fake.active.viewportY = 100;
-    viewport.dispatchEvent(new Event("scroll"));
+    fake.fireScroll();
     expect(container.style.display).toBe("none");
 
     sb.dispose();
   });
 
-  it("tracks an ANIMATED scroll: a burst of native viewport events recomputes the thumb every frame (trmx-65)", () => {
-    // With smoothScrollDuration set (trmx-65), a discrete wheel step / Shift+PageUp animates: xterm
-    // emits a burst of native `.xterm-viewport` scroll events (still no public onScroll) as the
-    // animation interpolates viewportY. The overlay must re-derive geometry on every frame of the
-    // burst — a stale thumb mid-animation reads as lag.
+  it("tracks an ANIMATED scroll: a burst of onScroll events recomputes the thumb every frame (trmx-65 / trmx-279)", () => {
     const host = makeHost();
-    const viewport = document.createElement("div");
-    viewport.className = "xterm-viewport";
-    host.appendChild(viewport);
-
     const fake = makeFakeTerminal();
     const sb = attachScrollbar(host, fake.terminal);
     const thumb = host.querySelector(".termixion-scrollbar__thumb") as HTMLElement;
@@ -191,23 +173,17 @@ describe("attachScrollbar", () => {
     const tops: number[] = [];
     for (const frameViewportY of [80, 60, 40, 20]) {
       fake.active.viewportY = frameViewportY;
-      viewport.dispatchEvent(new Event("scroll"));
+      fake.fireScroll();
       tops.push(parseFloat(thumb.style.top));
     }
-    // Every frame recomputed: four distinct, strictly decreasing thumb positions (scrolling back
-    // moves the thumb up toward the older content).
     expect(new Set(tops).size).toBe(4);
     for (let i = 1; i < tops.length; i++) expect(tops[i]).toBeLessThan(tops[i - 1]);
 
     sb.dispose();
   });
 
-  it("removes the viewport scroll listener on dispose (no leaked recompute on the detached overlay)", () => {
+  it("disposes its onScroll subscription cleanly (no leaked recompute on the detached overlay)", () => {
     const host = makeHost();
-    const viewport = document.createElement("div");
-    viewport.className = "xterm-viewport";
-    host.appendChild(viewport);
-
     const fake = makeFakeTerminal();
     const sb = attachScrollbar(host, fake.terminal);
     const container = host.querySelector(".termixion-scrollbar") as HTMLElement;
@@ -215,11 +191,8 @@ describe("attachScrollbar", () => {
     sb.dispose();
     expect(host.querySelector(".termixion-scrollbar")).toBeNull();
 
-    // A post-dispose viewport scroll inside the scroll-back range must NOT run a recompute: if the
-    // listener leaked, recompute would un-hide the (now-detached) container. Asserting it stays "none"
-    // proves the listener was removed.
     fake.active.viewportY = 40;
-    expect(() => viewport.dispatchEvent(new Event("scroll"))).not.toThrow();
+    fake.fireScroll();
     expect(container.style.display).toBe("none");
   });
 
