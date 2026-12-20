@@ -1,9 +1,7 @@
-# Dependabot (trmx-234): weekly, grouped — one PR per ecosystem. npm runs at the pnpm-WORKSPACE root (/) so an
-# app/package.json bump also updates the shared root pnpm-lock.yaml (a /app scope breaks --frozen-lockfile). SHA-pinned `uses:` lines in the workflows are
-# bumped together with their `# vX.Y.Z` comment. NOTE (R9, trmx-261): Dependabot PRs carry no trmx-N, so
-# `scripts/check-issue-link.sh` grants them an explicit allowance — author `dependabot[bot]` AND a
-# `dependabot/…` head branch, both required. Keep the `dependabot` branch prefix (do not set a
-# `pull-request-branch-name` prefix here) or the allowance stops matching and every bump goes red again.
+# Weekly version updates. See docs/CONTRIBUTING.md for review and release policy.
+# Keep npm at the workspace root so app/package.json and pnpm-lock.yaml update together.
+# Keep the default dependabot/ branch prefix for the R9 bot exemption (trmx-261).
+# Specific groups precede catch-alls. Unmatched majors get individual PRs.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -13,24 +11,47 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     open-pull-requests-limit: 3
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
     groups:
-      cargo:
+      tauri-rust:
+        patterns: ["tauri", "tauri-*"]
+        update-types: ["minor", "patch"]
+      rust-patches:
         patterns: ["*"]
+        exclude-patterns: ["tauri", "tauri-*"]
+        update-types: ["patch"]
     open-pull-requests-limit: 3
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
     groups:
-      npm:
+      tauri-js:
+        patterns: ["@tauri-apps/*"]
+        update-types: ["minor", "patch"]
+      react-runtime:
+        patterns: ["react", "react-dom"]
+        update-types: ["minor", "patch"]
+      # Keep the test runner and its coverage provider on matching versions.
+      vitest:
+        patterns: ["vitest", "@vitest/coverage-v8"]
+      frontend-runtime:
+        dependency-type: production
         patterns: ["*"]
-    open-pull-requests-limit: 3
-    # trmx-266: three MAJOR holds. Without them the whole grouped npm PR fails `full gate (macos)`
+        exclude-patterns: ["react", "react-dom", "@tauri-apps/*", "@xterm/*"]
+        update-types: ["minor", "patch"]
+      frontend-tools:
+        dependency-type: development
+        patterns: ["*"]
+        exclude-patterns: ["vitest", "@vitest/*", "@tauri-apps/*", "@xterm/*"]
+        update-types: ["minor", "patch"]
+    open-pull-requests-limit: 5
+    # trmx-266: two major holds. Without them the whole grouped npm PR fails `full gate (macos)`
     # every week on one package, and the other dozen updates are blocked behind it. Each hold names
     # the exact condition that lifts it — a hold with no exit turns into a permanent pin nobody dares
     # touch. Lifting one is its own PR: bump the package and its partners together, then delete the
