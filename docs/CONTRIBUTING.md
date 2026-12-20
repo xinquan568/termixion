@@ -145,11 +145,11 @@ theme and script files by atomic replacement and confirm the running app reloads
 Record skipped cases explicitly. A successful updater check alone does not establish that a
 signed upgrade installs and relaunches correctly.
 
-[Dependabot](../.github/dependabot.yml) checks weekly at the workspace root. It groups
-routine updates by risk and leaves unmatched upgrades individual. Treat those groups as a
-starting point for review, especially for breaking 0.x minors, lockfile changes and security
-updates. Split unrelated changes before merging. The review steps above are maintainer
-policy. Grouping does not enable automatic merging or enforce manual checks.
+[Dependabot](../.github/dependabot.yml) scheduled version updates are disabled with
+`open-pull-requests-limit: 0` for every configured ecosystem. Dependabot security updates
+remain active. Batch routine dependency upgrades manually before each release, using the
+configured groups as a guide for risk and keeping lockfile changes reviewable. The review
+steps above are maintainer policy; grouping does not enable automatic merging or enforce checks.
 
 Keep the default Dependabot branch prefix for the R9 bot exemption. The two major holds
 are TypeScript (typescript-eslint compatibility) and @types/node (match the runtime in

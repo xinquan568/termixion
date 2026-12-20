@@ -1,4 +1,5 @@
-# Weekly version updates. See docs/CONTRIBUTING.md for review and release policy.
+# Scheduled version updates are disabled with open-pull-requests-limit: 0. Dependabot security
+# updates remain enabled; routine dependency upgrades are performed manually before each release.
 # Keep npm at the workspace root so app/package.json and pnpm-lock.yaml update together.
 # Keep the default dependabot/ branch prefix for the R9 bot exemption (trmx-261).
 # Specific groups precede catch-alls. Unmatched majors get individual PRs.
@@ -12,7 +13,7 @@ updates:
       actions:
         patterns: ["*"]
         update-types: ["minor", "patch"]
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
   - package-ecosystem: cargo
     directory: /
     schedule:
@@ -25,7 +26,7 @@ updates:
         patterns: ["*"]
         exclude-patterns: ["tauri", "tauri-*"]
         update-types: ["patch"]
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -50,7 +51,7 @@ updates:
         patterns: ["*"]
         exclude-patterns: ["vitest", "@vitest/*", "@tauri-apps/*", "@xterm/*"]
         update-types: ["minor", "patch"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     # trmx-266: two major holds. Without them the whole grouped npm PR fails `full gate (macos)`
     # every week on one package, and the other dozen updates are blocked behind it. Each hold names
     # the exact condition that lifts it — a hold with no exit turns into a permanent pin nobody dares
