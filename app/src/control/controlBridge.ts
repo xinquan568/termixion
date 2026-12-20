@@ -10,7 +10,7 @@
 import { leaves, type LayoutNode } from "../panes/layoutTree";
 
 /** The `ls` protocol version; pinned by the Rust↔TS golden fixture so the two sides can't drift. */
-export const CONTROL_PROTOCOL_VERSION = 1;
+export const CONTROL_PROTOCOL_VERSION = 2;
 
 export interface LsPane {
   id: number;
