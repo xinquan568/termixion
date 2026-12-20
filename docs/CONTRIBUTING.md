@@ -126,23 +126,38 @@ never fires, and one set exactly at the truth fires on the next honest line.
 
 ## Dependency updates (trmx-234, trmx-266)
 
-Dependabot opens one grouped PR per ecosystem weekly (`.github/dependabot.yml`). They carry no
-`trmx-N`, so `scripts/check-issue-link.sh` grants bot PRs an explicit allowance — see the note at the
-top of that config before renaming any branch prefix.
+Review the manifest **and the resolved lockfile** at the latest PR head. Record the tested
+commit, CI results, smoke checks and any untested paths in the PR. Recheck after a rebase.
+During release preparation defer nonessential upgrades until after publication. Prioritize
+confirmed security fixes after checking exposure, the fixed version and affected behavior.
 
-**Some majors are held.** A grouped PR fails as a unit, so one package that breaks a gate blocks
-every other update in the group indefinitely. The `ignore:` list holds those, and **every entry names
-the condition that lifts it** — a hold without an exit becomes a permanent pin nobody dares touch.
-Currently held: `typescript` (typescript-eslint 8.x refuses TS >= 7), `@types/node` (must track
-`.nvmrc` / the workflows' `node-version`), and `@xterm/*` (xterm 6 rebuilt the viewport, which
-`app/src/terminal/scrollbar.ts` depends on — tracked as trmx-279; **major and minor**, because the
-addons are 0.x and their breaking changes land in the minor position).
+| Update | Review before merge |
+|---|---|
+| GitHub Actions patch/minor | Verify pinned SHAs and required CI. If release steps changed, review artifact upload and download together. |
+| Ordinary Rust patch | Check transitive changes and required CI. Review larger resolved changes separately. |
+| Tauri or plugins, Rust or JS | Require green CI and a manual macOS smoke test with the actual Rust/JS pair. |
+| React runtime | Review React and React DOM together, independently of other runtime packages. Run component and browser tests. |
+| Test framework major or core Rust major | One migration per PR. Keep tightly coupled packages together, such as Vitest and its coverage provider. Explain failures before changing assertions. |
 
-**To lift a hold:** bump the package *and its partners* in one PR — a TypeScript major goes with
-`typescript-eslint`, an `@types/node` major with `.nvmrc` and both workflows, an xterm major with
-every `@xterm/*` addon — verify `pnpm --filter app lint`, `test`, `build` **and** `exec playwright
-test`, then delete the `ignore:` entry in the same PR. Leaving the entry behind silently re-pins the
-package you just upgraded.
+For the macOS smoke test, open the packaged app, create and close a terminal, and try
+copy/paste, opening a link and checking for updates. For watcher changes, save config,
+theme and script files by atomic replacement and confirm the running app reloads them.
+Record skipped cases explicitly. A successful updater check alone does not establish that a
+signed upgrade installs and relaunches correctly.
+
+[Dependabot](../.github/dependabot.yml) checks weekly at the workspace root. It groups
+routine updates by risk and leaves unmatched upgrades individual. Treat those groups as a
+starting point for review, especially for breaking 0.x minors, lockfile changes and security
+updates. Split unrelated changes before merging. The review steps above are maintainer
+policy. Grouping does not enable automatic merging or enforce manual checks.
+
+Keep the default Dependabot branch prefix for the R9 bot exemption. The two major holds
+are TypeScript (typescript-eslint compatibility) and @types/node (match the runtime in
+`.nvmrc` and CI). Lift a hold in the same PR as its companion upgrades and remove the
+corresponding ignore rule. Test xterm and its addons together when their APIs change,
+including the custom scrollbar in `app/src/terminal/scrollbar.ts`. Before lifting a hold,
+run `pnpm --filter app lint`, `pnpm --filter app test`, `pnpm --filter app build` and
+`pnpm --filter app test:e2e` with the updated lockfile.
 
 ## Changelog (A-5)
 

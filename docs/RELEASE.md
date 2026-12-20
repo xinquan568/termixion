@@ -58,6 +58,10 @@ xattr -d com.apple.quarantine /Applications/Termixion.app
 
 ## How a release happens
 
+Defer nonessential dependency updates until publication. For upgrades included in this release,
+review the [dependency checklist](CONTRIBUTING.md#dependency-updates-trmx-234-trmx-266)
+and confirm the PR records the relevant smoke results for the current commit.
+
 1. Land everything for the version on `main` (CI green — see `.github/workflows/ci.yml`, E-1).
 2. Confirm the version identity is consistent: `bash scripts/check-release-metadata.sh` (also run as a
    gate inside the release job). Bump the version in the three places it checks if needed (E-2a).
