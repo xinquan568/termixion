@@ -1,7 +1,7 @@
 # Release runbook
 
 **Distribution (Alpha):** GitHub Releases only. Since v0.1.1 (trmx-187) each release ships **one
-platform**: an **Apple-silicon** (`aarch64`) macOS `.dmg` built on `macos-14` (signed + notarized when the
+platform**: an **Apple-silicon** (`aarch64`) macOS `.dmg` built on `macos-15` (signed + notarized when the
 Apple secrets are configured; see **Unsigned mode** below). The pipeline
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) (E-2) triggers on a pushed `v*` tag and
 runs **two jobs**: `build-macos` builds + validates the installer and uploads it as an artifact; a final
@@ -68,7 +68,7 @@ and confirm the PR records the relevant smoke results for the current commit.
 3. Tag and push: `git tag v0.0.1 && git push origin v0.0.1`. **The tag must be `v<crate version>`** —
    the gate asserts `github.ref_name == v<workspace.package version>`, so a tag that disagrees with the
    crate version (which names the `.dmg`) fails before building.
-4. The `release` workflow runs **two jobs** (trmx-187): (a) **`build-macos`** (`macos-14`): signing-mode
+4. The `release` workflow runs **two jobs** (trmx-187): (a) **`build-macos`** (`macos-15`): signing-mode
    gate → metadata + tag gate → build the `.dmg` (+ codesign + notarize + staple in signed mode) →
    **verify** (`stapler validate` + `spctl` in signed mode; existence in unsigned mode) → upload the
    `.dmg` + `.app.tar.gz(.sig)`. (b) **`publish`** (`needs` it): download the artifacts, assemble
