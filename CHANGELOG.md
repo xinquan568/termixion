@@ -5,6 +5,11 @@ The user-facing changes to Termixion are documented here. The format follows
 [Semantic Versioning](https://semver.org). Auto-generated from Conventional Commits by git-cliff;
 internal changes (build / CI / tests / refactors / docs) live in the git history and the linked issues.
 
+## [0.1.4] - 2026-12-26
+
+### Fixed
+- Add renderer switch (webgl/dom) and reset-renderer command (trmx-342) (#343)
+
 ## [0.1.3] - 2026-09-04
 
 ### Added
